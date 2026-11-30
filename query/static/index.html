@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Blackbox</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -22,6 +23,7 @@
     display: flex;
     align-items: center;
     gap: 16px;
+    flex-shrink: 0;
   }
 
   header h1 {
@@ -90,7 +92,6 @@
   }
 
   .search-box input:focus { border-color: #555; }
-
   .search-box input::placeholder { color: #555; }
 
   .date-input {
@@ -120,10 +121,7 @@
   .search-box button:hover { background: #3e3e3e; }
   .search-box button:disabled { opacity: 0.4; cursor: not-allowed; }
 
-  #result {
-    flex: 1;
-    overflow-y: auto;
-  }
+  #result { flex: 1; overflow-y: auto; }
 
   .answer-block {
     background: #161616;
@@ -148,12 +146,7 @@
     white-space: pre-wrap;
   }
 
-  .sources {
-    display: flex;
-    gap: 6px;
-    margin-top: 12px;
-    flex-wrap: wrap;
-  }
+  .sources { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
 
   .source-badge {
     background: #222;
@@ -292,12 +285,7 @@
   }
   .confirm-no:hover { border-color: #666; color: #ccc; }
 
-  /* diary-main holds the text pane + activity panel side by side */
-  .diary-main {
-    flex: 1;
-    display: flex;
-    overflow: hidden;
-  }
+  .diary-main { flex: 1; display: flex; overflow: hidden; }
 
   .diary-content {
     flex: 1;
@@ -310,7 +298,6 @@
   .diary-content p { font-size: 14px; line-height: 1.8; color: #b0b0b0; margin-bottom: 14px; }
   .diary-placeholder { color: #444; font-size: 14px; }
 
-  /* activity panel: right column, always visible */
   #activity-panel {
     width: 420px;
     flex-shrink: 0;
@@ -339,20 +326,233 @@
   }
 
   .timeline-row:last-child { border-bottom: none; }
-
-  .timeline-time {
-    color: #555;
-    white-space: nowrap;
-  }
-
-  .timeline-apps {
-    color: #666;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
+  .timeline-time { color: #555; white-space: nowrap; }
+  .timeline-apps { color: #666; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .timeline-text { color: #444; }
+
+  /* ── Dashboard view ── */
+  #dashboard-view {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .dash-toolbar {
+    padding: 14px 24px;
+    border-bottom: 1px solid #1e1e1e;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  .dash-toolbar input[type="date"] {
+    background: #1a1a1a;
+    border: 1px solid #2e2e2e;
+    color: #ccc;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    outline: none;
+  }
+
+  .dash-toolbar button {
+    background: #1e1e1e;
+    border: 1px solid #2e2e2e;
+    color: #888;
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    transition: all 0.15s;
+  }
+
+  .dash-toolbar button:hover { border-color: #444; color: #ccc; }
+  .dash-toolbar button.active { border-color: #555; color: #fff; background: #252525; }
+
+  .dash-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px;
+  }
+
+  /* Stat cards row */
+  .stat-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+
+  .stat-card {
+    background: #161616;
+    border: 1px solid #222;
+    border-radius: 10px;
+    padding: 18px 20px;
+  }
+
+  .stat-card .stat-label {
+    font-size: 11px;
+    color: #555;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    margin-bottom: 8px;
+  }
+
+  .stat-card .stat-value {
+    font-size: 26px;
+    font-weight: 600;
+    color: #fff;
+    letter-spacing: -0.5px;
+  }
+
+  .stat-card .stat-sub {
+    font-size: 12px;
+    color: #444;
+    margin-top: 4px;
+  }
+
+  /* Charts row */
+  .charts-row {
+    display: grid;
+    grid-template-columns: 1fr 320px;
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+
+  .chart-card {
+    background: #161616;
+    border: 1px solid #222;
+    border-radius: 10px;
+    padding: 20px;
+  }
+
+  .chart-card h3 {
+    font-size: 11px;
+    color: #555;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    margin-bottom: 16px;
+  }
+
+  /* App bar chart */
+  #app-chart { width: 100%; }
+  .app-bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .app-bar-label { font-size: 12px; color: #888; width: 160px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app-bar-track { flex: 1; height: 10px; background: #1e1e1e; border-radius: 5px; overflow: hidden; }
+  .app-bar-fill { height: 100%; border-radius: 5px; }
+  .app-bar-time { font-size: 11px; color: #555; width: 52px; text-align: right; flex-shrink: 0; }
+
+  /* D3 donut */
+  #donut-svg { display: block; margin: 0 auto; }
+
+  /* Timeline swimlane */
+  .swimlane-card {
+    background: #161616;
+    border: 1px solid #222;
+    border-radius: 10px;
+    padding: 20px;
+    margin-bottom: 24px;
+  }
+
+  .swimlane-card h3 {
+    font-size: 11px;
+    color: #555;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    margin-bottom: 14px;
+  }
+
+  #swimlane-svg { width: 100%; display: block; }
+
+  /* Tooltip */
+  #dash-tooltip {
+    position: fixed;
+    background: #1e1e1e;
+    border: 1px solid #333;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 12px;
+    color: #ccc;
+    pointer-events: none;
+    max-width: 300px;
+    line-height: 1.5;
+    z-index: 100;
+    display: none;
+  }
+
+  /* Bottom row: health + AI */
+  .bottom-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+
+  .info-card {
+    background: #161616;
+    border: 1px solid #222;
+    border-radius: 10px;
+    padding: 20px;
+  }
+
+  .info-card h3 {
+    font-size: 11px;
+    color: #555;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    margin-bottom: 14px;
+  }
+
+  .health-kv {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 20px;
+  }
+
+  .kv-item .kv-label { font-size: 11px; color: #555; margin-bottom: 2px; }
+  .kv-item .kv-value { font-size: 18px; font-weight: 600; color: #ccc; }
+  .kv-item .kv-sub   { font-size: 11px; color: #444; }
+
+  .workout-row {
+    font-size: 13px;
+    color: #888;
+    padding: 6px 0;
+    border-bottom: 1px solid #1a1a1a;
+    line-height: 1.4;
+  }
+  .workout-row:last-child { border-bottom: none; }
+
+  .ai-session {
+    padding: 8px 0;
+    border-bottom: 1px solid #1a1a1a;
+  }
+  .ai-session:last-child { border-bottom: none; }
+  .ai-session-meta { font-size: 11px; color: #555; margin-bottom: 4px; }
+  .ai-session-text { font-size: 12px; color: #777; line-height: 1.5; }
+
+  /* Week chart (bar chart) */
+  #week-chart-card {
+    background: #161616;
+    border: 1px solid #222;
+    border-radius: 10px;
+    padding: 20px;
+    margin-bottom: 24px;
+    display: none;
+  }
+
+  #week-chart-card h3 {
+    font-size: 11px;
+    color: #555;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    margin-bottom: 16px;
+  }
+
+  #week-svg { width: 100%; display: block; }
+
+  .empty-msg { color: #444; font-size: 13px; padding: 8px 0; }
 </style>
 </head>
 <body>
@@ -362,6 +562,7 @@
   <nav>
     <button class="active" onclick="showView('search', this)">Search</button>
     <button onclick="showView('diary', this)">Diary</button>
+    <button onclick="showView('dashboard', this)">Dashboard</button>
   </nav>
 </header>
 
@@ -373,7 +574,6 @@
       <input type="date" id="date-filter" class="date-input" title="Filter by date (optional)" />
       <button id="search-btn" onclick="doSearch()">Ask</button>
     </div>
-
     <div id="result"></div>
   </div>
 
@@ -395,203 +595,726 @@
       </div>
     </div>
   </div>
+
+  <!-- Dashboard View -->
+  <div id="dashboard-view" style="display:none">
+    <div class="dash-toolbar">
+      <button onclick="dashNav(-1)">← Prev</button>
+      <input type="date" id="dash-date" onchange="loadDashboard()" />
+      <button onclick="dashNav(1)">Next →</button>
+      <div style="margin-left:16px;display:flex;gap:6px">
+        <button id="btn-day" class="active" onclick="setDashMode('day')">Day</button>
+        <button id="btn-week" onclick="setDashMode('week')">Week</button>
+      </div>
+    </div>
+    <div class="dash-scroll" id="dash-scroll">
+      <div class="loading" id="dash-loading" style="display:none">
+        <div class="spinner"></div> Loading…
+      </div>
+      <div id="dash-content"></div>
+    </div>
+  </div>
 </main>
 
+<div id="dash-tooltip"></div>
+
 <script>
-  function showView(name, btn) {
-    document.getElementById('search-view').style.display = name === 'search' ? 'flex' : 'none';
-    document.getElementById('diary-view').style.display  = name === 'diary'  ? 'flex' : 'none';
-    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    if (name === 'diary') loadDiaryList();
+// ════════════════════════════════════════════════════════════
+//  Utilities
+// ════════════════════════════════════════════════════════════
+function escHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function fmtSecs(s) {
+  s = Math.round(s);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60) % 60;
+  const h = Math.floor(s / 3600);
+  if (h === 0) return `${m}m`;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+function fmtTime(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+}
+
+// ════════════════════════════════════════════════════════════
+//  View switching
+// ════════════════════════════════════════════════════════════
+function showView(name, btn) {
+  document.getElementById('search-view').style.display    = name === 'search'    ? 'flex' : 'none';
+  document.getElementById('diary-view').style.display     = name === 'diary'     ? 'flex' : 'none';
+  document.getElementById('dashboard-view').style.display = name === 'dashboard' ? 'flex' : 'none';
+  document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  if (name === 'diary') loadDiaryList();
+  if (name === 'dashboard') initDashboard();
+}
+
+// ════════════════════════════════════════════════════════════
+//  Search
+// ════════════════════════════════════════════════════════════
+document.getElementById('question').addEventListener('keydown', e => {
+  if (e.key === 'Enter') doSearch();
+});
+
+async function doSearch() {
+  const q = document.getElementById('question').value.trim();
+  if (!q) return;
+  const dateFilter = document.getElementById('date-filter').value;
+  const btn = document.getElementById('search-btn');
+  const resultEl = document.getElementById('result');
+
+  btn.disabled = true;
+  resultEl.innerHTML = '<div class="loading"><div class="spinner"></div> Searching your logs...</div>';
+
+  try {
+    const body = { question: q };
+    if (dateFilter) body.date = dateFilter;
+    const res = await fetch('/api/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+
+    const chunksHtml = (data.retrieved_chunks || []).map(c =>
+      `<div class="chunk">${escHtml(c.text || '')}</div>`
+    ).join('');
+
+    const sourceBadges = (data.sources || []).map(s =>
+      `<span class="source-badge">${escHtml(s)}</span>`
+    ).join('');
+
+    resultEl.innerHTML = `
+      <div class="answer-block">
+        <div class="label">Answer</div>
+        <p>${escHtml(data.answer || 'No answer returned.')}</p>
+        ${sourceBadges ? `<div class="sources">${sourceBadges}</div>` : ''}
+        ${chunksHtml ? `
+          <button class="chunks-toggle" onclick="toggleChunks(this)">Show retrieved chunks (${data.retrieved_chunks.length})</button>
+          <div class="chunks-list">${chunksHtml}</div>
+        ` : ''}
+      </div>
+    `;
+  } catch (err) {
+    resultEl.innerHTML = `<div class="answer-block"><p style="color:#c44">Error: ${escHtml(err.message)}</p></div>`;
+  } finally {
+    btn.disabled = false;
   }
+}
 
-  document.getElementById('question').addEventListener('keydown', e => {
-    if (e.key === 'Enter') doSearch();
-  });
+function toggleChunks(btn) {
+  const list = btn.nextElementSibling;
+  const open = list.style.display === 'block';
+  list.style.display = open ? 'none' : 'block';
+  btn.textContent = open
+    ? btn.textContent.replace('Hide', 'Show')
+    : btn.textContent.replace('Show', 'Hide');
+}
 
-  async function doSearch() {
-    const q = document.getElementById('question').value.trim();
-    if (!q) return;
-
-    const dateFilter = document.getElementById('date-filter').value;
-    const btn = document.getElementById('search-btn');
-    const resultEl = document.getElementById('result');
-
-    btn.disabled = true;
-    resultEl.innerHTML = '<div class="loading"><div class="spinner"></div> Searching your logs...</div>';
-
-    try {
-      const body = { question: q };
-      if (dateFilter) body.date = dateFilter;
-
-      const res = await fetch('/api/query', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-
-      const chunksHtml = (data.retrieved_chunks || []).map(c =>
-        `<div class="chunk">${escHtml(c.text || '')}</div>`
-      ).join('');
-
-      const sourceBadges = (data.sources || []).map(s =>
-        `<span class="source-badge">${escHtml(s)}</span>`
-      ).join('');
-
-      resultEl.innerHTML = `
-        <div class="answer-block">
-          <div class="label">Answer</div>
-          <p>${escHtml(data.answer || 'No answer returned.')}</p>
-          ${sourceBadges ? `<div class="sources">${sourceBadges}</div>` : ''}
-          ${chunksHtml ? `
-            <button class="chunks-toggle" onclick="toggleChunks(this)">Show retrieved chunks (${data.retrieved_chunks.length})</button>
-            <div class="chunks-list">${chunksHtml}</div>
-          ` : ''}
-        </div>
-      `;
-    } catch (err) {
-      resultEl.innerHTML = `<div class="answer-block"><p style="color:#c44">Error: ${escHtml(err.message)}</p></div>`;
-    } finally {
-      btn.disabled = false;
+// ════════════════════════════════════════════════════════════
+//  Diary
+// ════════════════════════════════════════════════════════════
+async function loadDiaryList() {
+  const listEl = document.getElementById('diary-list');
+  try {
+    const res = await fetch('/api/diary');
+    const data = await res.json();
+    if (!data.entries.length) {
+      listEl.innerHTML = '<div style="padding:16px;color:#444;font-size:13px">No entries yet.</div>';
+      return;
     }
+    listEl.innerHTML = data.entries.map(e =>
+      `<div class="diary-entry-item" onclick="loadDiaryEntry('${e}', this)">
+        <span>${e}</span>
+        <button class="delete-btn" title="Delete entry" onclick="deleteDiaryEntry(event, '${e}')">⊗</button>
+      </div>`
+    ).join('');
+    const first = listEl.querySelector('.diary-entry-item');
+    if (first) first.click();
+  } catch (e) {
+    listEl.innerHTML = '<div style="padding:16px;color:#c44;font-size:13px">Could not load entries.</div>';
+  }
+}
+
+async function loadDiaryEntry(date, el) {
+  document.querySelectorAll('.diary-entry-item').forEach(i => i.classList.remove('active'));
+  el.classList.add('active');
+
+  const content = document.getElementById('diary-content');
+  content.dataset.date = date;
+  content.innerHTML = '<div class="diary-placeholder">Loading...</div>';
+  document.getElementById('activity-rows').innerHTML = '<div style="color:#444;font-size:12px;padding:8px 0">Loading...</div>';
+
+  const [diaryRes, timelineRes] = await Promise.allSettled([
+    fetch(`/api/diary/${date}`),
+    fetch(`/api/diary/${date}/timeline`),
+  ]);
+
+  if (diaryRes.status === 'fulfilled' && diaryRes.value.ok) {
+    const data = await diaryRes.value.json();
+    const html = data.content
+      .split('\n')
+      .map(line => {
+        if (line.startsWith('# ')) return `<h1>${escHtml(line.slice(2))}</h1>`;
+        if (line.trim() === '') return '';
+        return `<p>${escHtml(line)}</p>`;
+      })
+      .join('');
+    content.innerHTML = html || '<p style="color:#444">Empty entry.</p>';
+  } else {
+    content.innerHTML = '<div class="diary-placeholder" style="color:#c44">Error loading entry.</div>';
   }
 
-  function toggleChunks(btn) {
-    const list = btn.nextElementSibling;
-    const open = list.style.display === 'block';
-    list.style.display = open ? 'none' : 'block';
-    btn.textContent = open
-      ? btn.textContent.replace('Hide', 'Show')
-      : btn.textContent.replace('Show', 'Hide');
-  }
-
-  async function loadDiaryList() {
-    const listEl = document.getElementById('diary-list');
-    try {
-      const res = await fetch('/api/diary');
-      const data = await res.json();
-      if (!data.entries.length) {
-        listEl.innerHTML = '<div style="padding:16px;color:#444;font-size:13px">No entries yet.</div>';
-        return;
-      }
-      listEl.innerHTML = data.entries.map(e =>
-        `<div class="diary-entry-item" onclick="loadDiaryEntry('${e}', this)">
-          <span>${e}</span>
-          <button class="delete-btn" title="Delete entry" onclick="deleteDiaryEntry(event, '${e}')">⊗</button>
+  const rowsEl = document.getElementById('activity-rows');
+  if (timelineRes.status === 'fulfilled' && timelineRes.value.ok) {
+    const data = await timelineRes.value.json();
+    if (!data.chunks.length) {
+      rowsEl.innerHTML = '<div style="color:#444;font-size:12px;padding:8px 0">No activity chunks found.</div>';
+    } else {
+      rowsEl.innerHTML = data.chunks.map(c =>
+        `<div class="timeline-row">
+          <span class="timeline-time">${escHtml(c.time.slice(11, 16))}</span>
+          <span class="timeline-apps" title="${escHtml(c.apps.join(', '))}">${escHtml(c.apps.slice(0, 2).join(', '))}</span>
+          <span class="timeline-text">${escHtml(c.text.replace(/^\[.*?\]\s*/, ''))}</span>
         </div>`
       ).join('');
-      // Auto-open the newest entry (first in list)
-      const first = listEl.querySelector('.diary-entry-item');
-      if (first) first.click();
-    } catch (e) {
-      listEl.innerHTML = '<div style="padding:16px;color:#c44;font-size:13px">Could not load entries.</div>';
     }
+  } else {
+    rowsEl.innerHTML = '<div style="color:#c44;font-size:12px;padding:8px 0">Error loading activity.</div>';
   }
+}
 
-  async function loadDiaryEntry(date, el) {
-    document.querySelectorAll('.diary-entry-item').forEach(i => i.classList.remove('active'));
-    el.classList.add('active');
+function deleteDiaryEntry(event, date) {
+  event.stopPropagation();
+  const row = event.target.closest('.diary-entry-item');
+  if (row.classList.contains('confirming')) return;
+  row.classList.add('confirming');
+  row.innerHTML = `
+    <span class="entry-label">Delete ${date}?</span>
+    <div class="confirm-actions">
+      <button class="confirm-no" onclick="cancelDelete(event, '${date}')">Cancel</button>
+      <button class="confirm-yes" onclick="confirmDelete(event, '${date}')">Delete</button>
+    </div>`;
+}
 
-    const content = document.getElementById('diary-content');
-    content.dataset.date = date;
-    content.innerHTML = '<div class="diary-placeholder">Loading...</div>';
-    document.getElementById('activity-rows').innerHTML = '<div style="color:#444;font-size:12px;padding:8px 0">Loading...</div>';
+function cancelDelete(event, date) {
+  event.stopPropagation();
+  loadDiaryList();
+}
 
-    const [diaryRes, timelineRes] = await Promise.allSettled([
-      fetch(`/api/diary/${date}`),
-      fetch(`/api/diary/${date}/timeline`),
-    ]);
-
-    if (diaryRes.status === 'fulfilled' && diaryRes.value.ok) {
-      const data = await diaryRes.value.json();
-      const html = data.content
-        .split('\n')
-        .map(line => {
-          if (line.startsWith('# ')) return `<h1>${escHtml(line.slice(2))}</h1>`;
-          if (line.trim() === '') return '';
-          return `<p>${escHtml(line)}</p>`;
-        })
-        .join('');
-      content.innerHTML = html || '<p style="color:#444">Empty entry.</p>';
-    } else {
-      content.innerHTML = '<div class="diary-placeholder" style="color:#c44">Error loading entry.</div>';
-    }
-
-    const rowsEl = document.getElementById('activity-rows');
-    if (timelineRes.status === 'fulfilled' && timelineRes.value.ok) {
-      const data = await timelineRes.value.json();
-      if (!data.chunks.length) {
-        rowsEl.innerHTML = '<div style="color:#444;font-size:12px;padding:8px 0">No activity chunks found.</div>';
-      } else {
-        rowsEl.innerHTML = data.chunks.map(c =>
-          `<div class="timeline-row">
-            <span class="timeline-time">${escHtml(c.time.slice(11, 16))}</span>
-            <span class="timeline-apps" title="${escHtml(c.apps.join(', '))}">${escHtml(c.apps.slice(0, 2).join(', '))}</span>
-            <span class="timeline-text">${escHtml(c.text.replace(/^\[.*?\]\s*/, ''))}</span>
-          </div>`
-        ).join('');
-      }
-    } else {
-      rowsEl.innerHTML = '<div style="color:#c44;font-size:12px;padding:8px 0">Error loading activity.</div>';
-    }
-  }
-
-  function deleteDiaryEntry(event, date) {
-    event.stopPropagation();
-    const row = event.target.closest('.diary-entry-item');
-    if (row.classList.contains('confirming')) return;
-
-    row.classList.add('confirming');
-    row.innerHTML = `
-      <span class="entry-label">Delete ${date}?</span>
-      <div class="confirm-actions">
-        <button class="confirm-no" onclick="cancelDelete(event, '${date}')">Cancel</button>
-        <button class="confirm-yes" onclick="confirmDelete(event, '${date}')">Delete</button>
-      </div>`;
-  }
-
-  function cancelDelete(event, date) {
-    event.stopPropagation();
-    loadDiaryList();
-  }
-
-  async function confirmDelete(event, date) {
-    event.stopPropagation();
-    const row = event.target.closest('.diary-entry-item');
-    row.style.opacity = '0.4';
-    row.style.pointerEvents = 'none';
-
-    try {
-      const res = await fetch(`/api/diary/${date}`, { method: 'DELETE' });
-      if (!res.ok) {
-        const data = await res.json();
-        row.querySelector('.entry-label').textContent = `Error: ${data.error || res.statusText}`;
-        row.style.opacity = '1';
-        row.style.pointerEvents = '';
-        return;
-      }
-      const contentEl = document.getElementById('diary-content');
-      if (contentEl.dataset.date === date) {
-        contentEl.innerHTML = '<div class="diary-placeholder">Select an entry to read.</div>';
-        delete contentEl.dataset.date;
-      }
-      loadDiaryList();
-    } catch (err) {
-      row.querySelector('.entry-label').textContent = `Error: ${err.message}`;
+async function confirmDelete(event, date) {
+  event.stopPropagation();
+  const row = event.target.closest('.diary-entry-item');
+  row.style.opacity = '0.4';
+  row.style.pointerEvents = 'none';
+  try {
+    const res = await fetch(`/api/diary/${date}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const data = await res.json();
+      row.querySelector('.entry-label').textContent = `Error: ${data.error || res.statusText}`;
       row.style.opacity = '1';
       row.style.pointerEvents = '';
+      return;
+    }
+    const contentEl = document.getElementById('diary-content');
+    if (contentEl.dataset.date === date) {
+      contentEl.innerHTML = '<div class="diary-placeholder">Select an entry to read.</div>';
+      delete contentEl.dataset.date;
+    }
+    loadDiaryList();
+  } catch (err) {
+    row.querySelector('.entry-label').textContent = `Error: ${err.message}`;
+    row.style.opacity = '1';
+    row.style.pointerEvents = '';
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+//  Dashboard
+// ════════════════════════════════════════════════════════════
+let _dashMode = 'day';  // 'day' | 'week'
+
+// Source → colour palette
+const SOURCE_COLORS = {
+  activitywatch: '#4a9eff',
+  git:           '#f0a04b',
+  claude_code:   '#a78bfa',
+  agy:           '#34d399',
+  iphone_health: '#fb7185',
+  iphone_social: '#fbbf24',
+};
+const SOURCE_LABELS = {
+  activitywatch: 'ActivityWatch',
+  git:           'Git',
+  claude_code:   'Claude Code',
+  agy:           'Antigravity',
+  iphone_health: 'Health',
+  iphone_social: 'Social',
+};
+
+function sourceColor(s) { return SOURCE_COLORS[s] || '#666'; }
+function sourceLabel(s) { return SOURCE_LABELS[s] || s; }
+
+// Deterministic colour from app name
+function appColor(name) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) & 0xffffff;
+  const hue = (h % 360 + 360) % 360;
+  return `hsl(${hue},50%,45%)`;
+}
+
+function initDashboard() {
+  const el = document.getElementById('dash-date');
+  if (!el.value) {
+    // Default to today
+    el.value = new Date().toISOString().slice(0, 10);
+  }
+  loadDashboard();
+}
+
+function dashNav(delta) {
+  const el = document.getElementById('dash-date');
+  const d = new Date(el.value + 'T12:00:00');
+  d.setDate(d.getDate() + (_dashMode === 'week' ? delta * 7 : delta));
+  el.value = d.toISOString().slice(0, 10);
+  loadDashboard();
+}
+
+function setDashMode(mode) {
+  _dashMode = mode;
+  document.getElementById('btn-day').classList.toggle('active', mode === 'day');
+  document.getElementById('btn-week').classList.toggle('active', mode === 'week');
+  loadDashboard();
+}
+
+async function loadDashboard() {
+  const date = document.getElementById('dash-date').value;
+  if (!date) return;
+
+  const loading = document.getElementById('dash-loading');
+  const content = document.getElementById('dash-content');
+  loading.style.display = 'flex';
+  content.innerHTML = '';
+
+  try {
+    const url = _dashMode === 'week'
+      ? `/api/dashboard/week/${date}`
+      : `/api/dashboard/${date}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+
+    if (_dashMode === 'week') {
+      renderWeek(data);
+    } else {
+      renderDay(data);
+    }
+  } catch (err) {
+    content.innerHTML = `<div style="color:#c44;font-size:13px;padding:20px 0">Error: ${escHtml(err.message)}</div>`;
+  } finally {
+    loading.style.display = 'none';
+  }
+}
+
+// ── Day view ────────────────────────────────────────────────
+function renderDay(data) {
+  const el = document.getElementById('dash-content');
+  el.innerHTML = '';
+
+  el.appendChild(renderStatCards(data));
+  el.appendChild(renderChartsRow(data));
+  el.appendChild(renderSwimLane([data]));
+  el.appendChild(renderBottomRow(data));
+}
+
+function renderStatCards(data) {
+  const sc = data.stat_cards || {};
+  const cards = [
+    { label: 'Screen Time', value: fmtSecs(sc.tracked_secs || 0), sub: 'AFK excluded' },
+    { label: 'Git Commits', value: sc.commits ?? 0, sub: '' },
+    { label: 'AI Sessions', value: sc.ai_sessions ?? 0, sub: '' },
+  ];
+
+  const div = document.createElement('div');
+  div.className = 'stat-cards';
+  cards.forEach(c => {
+    div.innerHTML += `
+      <div class="stat-card">
+        <div class="stat-label">${escHtml(c.label)}</div>
+        <div class="stat-value">${escHtml(String(c.value))}</div>
+        ${c.sub ? `<div class="stat-sub">${escHtml(c.sub)}</div>` : ''}
+      </div>`;
+  });
+  return div;
+}
+
+function renderChartsRow(data) {
+  const row = document.createElement('div');
+  row.className = 'charts-row';
+
+  // ── App bar chart ──────────────────────────────────────────
+  const appCard = document.createElement('div');
+  appCard.className = 'chart-card';
+  appCard.innerHTML = '<h3>App Breakdown</h3>';
+  const apps = (data.app_breakdown || []).slice(0, 12);
+  if (!apps.length) {
+    appCard.innerHTML += '<div class="empty-msg">No ActivityWatch data.</div>';
+  } else {
+    const maxSecs = apps[0].secs;
+    const chart = document.createElement('div');
+    chart.id = 'app-chart';
+    apps.forEach(a => {
+      const pct = maxSecs > 0 ? (a.secs / maxSecs * 100).toFixed(1) : 0;
+      chart.innerHTML += `
+        <div class="app-bar-row">
+          <div class="app-bar-label" title="${escHtml(a.app)}">${escHtml(a.app)}</div>
+          <div class="app-bar-track">
+            <div class="app-bar-fill" style="width:${pct}%;background:${appColor(a.app)}"></div>
+          </div>
+          <div class="app-bar-time">${fmtSecs(a.secs)}</div>
+        </div>`;
+    });
+    appCard.appendChild(chart);
+  }
+
+  // ── Donut (D3) ─────────────────────────────────────────────
+  const donutCard = document.createElement('div');
+  donutCard.className = 'chart-card';
+  donutCard.innerHTML = '<h3>Source Breakdown</h3>';
+  const sources = data.source_breakdown || [];
+  if (!sources.length) {
+    donutCard.innerHTML += '<div class="empty-msg">No data.</div>';
+  } else {
+    const svgId = 'donut-svg-' + Date.now();
+    const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svgEl.id = svgId;
+    svgEl.setAttribute('id', 'donut-svg');
+    donutCard.appendChild(svgEl);
+
+    const W = 280, H = 220, R = 80, inner = 46;
+    const svg = d3.select(svgEl).attr('width', W).attr('height', H)
+      .attr('viewBox', `0 0 ${W} ${H}`);
+    const g = svg.append('g').attr('transform', `translate(${W / 2},${H / 2 - 10})`);
+
+    const pie = d3.pie().value(d => d.secs).sort(null);
+    const arc = d3.arc().innerRadius(inner).outerRadius(R);
+
+    const arcs = g.selectAll('path').data(pie(sources)).enter().append('path')
+      .attr('d', arc)
+      .attr('fill', d => sourceColor(d.data.source))
+      .attr('stroke', '#161616')
+      .attr('stroke-width', 2);
+
+    // Legend below
+    const legend = svg.append('g').attr('transform', `translate(${W / 2},${H - 24})`);
+    const totalSecs = sources.reduce((s, d) => s + d.secs, 0);
+    sources.forEach((s, i) => {
+      const x = (i - (sources.length - 1) / 2) * 80;
+      const pct = totalSecs > 0 ? Math.round(s.secs / totalSecs * 100) : 0;
+      legend.append('circle').attr('cx', x - 28).attr('cy', 0).attr('r', 5).attr('fill', sourceColor(s.source));
+      legend.append('text').attr('x', x - 20).attr('y', 4)
+        .attr('fill', '#888').attr('font-size', 11)
+        .text(`${sourceLabel(s.source)} ${pct}%`);
+    });
+
+    attachTooltip(arcs, d => `${sourceLabel(d.data.source)}: ${fmtSecs(d.data.secs)}`);
+  }
+
+  row.appendChild(appCard);
+  row.appendChild(donutCard);
+  return row;
+}
+
+// ── Swimlane (D3) ───────────────────────────────────────────
+function renderSwimLane(days) {
+  const card = document.createElement('div');
+  card.className = 'swimlane-card';
+  const isWeek = days.length > 1;
+  card.innerHTML = `<h3>${isWeek ? 'Weekly Timeline' : 'Activity Timeline'}</h3>`;
+
+  const allBars = days.flatMap(d =>
+    (d.timeline_bars || []).map(b => ({ ...b, date: d.date }))
+  );
+  if (!allBars.length) {
+    card.innerHTML += '<div class="empty-msg">No timeline data.</div>';
+    return card;
+  }
+
+  const sources = [...new Set(allBars.map(b => b.source))];
+  const rowH = 28, padTop = 20, padLeft = 90, padRight = 20, padBottom = 30;
+  const W = 900, H = padTop + sources.length * rowH + padBottom;
+
+  const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svgEl.id = 'swimlane-svg';
+  svgEl.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svgEl.setAttribute('preserveAspectRatio', 'none');
+  card.appendChild(svgEl);
+
+  const svg = d3.select(svgEl);
+
+  // Time domain: midnight-to-midnight for the first (or only) date
+  let dayStart, dayEnd;
+  if (isWeek) {
+    // Show full week span
+    const allStarts = allBars.map(b => new Date(b.start));
+    dayStart = d3.min(allStarts);
+    dayStart.setHours(0, 0, 0, 0);
+    dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayEnd.getDate() + 7);
+  } else {
+    dayStart = new Date(days[0].date + 'T00:00:00');
+    dayEnd   = new Date(days[0].date + 'T23:59:59');
+  }
+
+  const x = d3.scaleTime().domain([dayStart, dayEnd]).range([padLeft, W - padRight]);
+
+  // Row labels
+  sources.forEach((src, i) => {
+    const y = padTop + i * rowH + rowH / 2;
+    svg.append('text')
+      .attr('x', padLeft - 8).attr('y', y + 4)
+      .attr('text-anchor', 'end')
+      .attr('fill', '#555').attr('font-size', 11)
+      .text(sourceLabel(src));
+
+    // Row separator
+    svg.append('line')
+      .attr('x1', padLeft).attr('x2', W - padRight)
+      .attr('y1', padTop + i * rowH).attr('y2', padTop + i * rowH)
+      .attr('stroke', '#1e1e1e');
+  });
+
+  // Hour ticks
+  const ticks = isWeek
+    ? d3.timeDay.range(dayStart, dayEnd)
+    : d3.timeHour.range(dayStart, dayEnd);
+  ticks.forEach(t => {
+    const xPos = x(t);
+    svg.append('line')
+      .attr('x1', xPos).attr('x2', xPos)
+      .attr('y1', padTop).attr('y2', H - padBottom)
+      .attr('stroke', '#1a1a1a');
+    svg.append('text')
+      .attr('x', xPos).attr('y', H - padBottom + 14)
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#444').attr('font-size', 10)
+      .text(isWeek
+        ? t.toLocaleDateString([], { weekday: 'short' })
+        : t.getHours() + ':00');
+  });
+
+  // Bars
+  const barH = rowH * 0.65;
+  const bars = svg.selectAll('rect.bar').data(allBars).enter().append('rect')
+    .attr('class', 'bar')
+    .attr('x', b => x(new Date(b.start)))
+    .attr('y', b => padTop + sources.indexOf(b.source) * rowH + (rowH - barH) / 2)
+    .attr('width', b => Math.max(2, x(new Date(new Date(b.start).getTime() + b.secs * 1000)) - x(new Date(b.start))))
+    .attr('height', barH)
+    .attr('rx', 2)
+    .attr('fill', b => sourceColor(b.source))
+    .attr('opacity', 0.85);
+
+  attachTooltip(bars, b => `${sourceLabel(b.source)} · ${fmtTime(b.start)}\n${b.label}`);
+
+  return card;
+}
+
+// ── Bottom row ──────────────────────────────────────────────
+function renderBottomRow(data) {
+  const row = document.createElement('div');
+  row.className = 'bottom-row';
+
+  // Health card
+  const healthCard = document.createElement('div');
+  healthCard.className = 'info-card';
+  healthCard.innerHTML = '<h3>Health</h3>';
+  const h = data.health;
+  if (!h) {
+    healthCard.innerHTML += '<div class="empty-msg">No health data for this day.</div>';
+  } else {
+    const kv = document.createElement('div');
+    kv.className = 'health-kv';
+
+    if (h.sleep_secs != null) {
+      kv.innerHTML += `
+        <div class="kv-item">
+          <div class="kv-label">Sleep</div>
+          <div class="kv-value">${fmtSecs(h.sleep_secs)}</div>
+          <div class="kv-sub">${[
+            h.deep_secs  ? `Deep ${fmtSecs(h.deep_secs)}`  : '',
+            h.rem_secs   ? `REM ${fmtSecs(h.rem_secs)}`    : '',
+            h.core_secs  ? `Core ${fmtSecs(h.core_secs)}`  : '',
+          ].filter(Boolean).join(' · ') || ''}</div>
+        </div>`;
+    }
+    if (h.resting_hr != null) {
+      kv.innerHTML += `
+        <div class="kv-item">
+          <div class="kv-label">Resting HR</div>
+          <div class="kv-value">${h.resting_hr} <span style="font-size:14px;font-weight:400;color:#555">bpm</span></div>
+        </div>`;
+    }
+    if (h.hrv_ms != null) {
+      kv.innerHTML += `
+        <div class="kv-item">
+          <div class="kv-label">HRV</div>
+          <div class="kv-value">${h.hrv_ms} <span style="font-size:14px;font-weight:400;color:#555">ms</span></div>
+        </div>`;
+    }
+    healthCard.appendChild(kv);
+
+    if (h.workouts && h.workouts.length) {
+      const wDiv = document.createElement('div');
+      wDiv.style.marginTop = '16px';
+      h.workouts.forEach(w => {
+        wDiv.innerHTML += `<div class="workout-row">${escHtml(w.text.replace(/^\[.*?\]\s*/, ''))}</div>`;
+      });
+      healthCard.appendChild(wDiv);
     }
   }
 
-  function escHtml(s) {
-    return String(s)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+  // AI sessions card
+  const aiCard = document.createElement('div');
+  aiCard.className = 'info-card';
+  aiCard.innerHTML = '<h3>AI Sessions</h3>';
+  const sessions = data.ai_sessions || [];
+  if (!sessions.length) {
+    aiCard.innerHTML += '<div class="empty-msg">No AI coding sessions today.</div>';
+  } else {
+    sessions.forEach(s => {
+      aiCard.innerHTML += `
+        <div class="ai-session">
+          <div class="ai-session-meta">${escHtml(sourceLabel(s.source))} · ${escHtml(fmtTime(s.start))} · ${escHtml(fmtSecs(s.secs))}</div>
+          <div class="ai-session-text">${escHtml(s.summary.replace(/^\[.*?\]\s*/, ''))}</div>
+        </div>`;
+    });
   }
+
+  row.appendChild(healthCard);
+  row.appendChild(aiCard);
+  return row;
+}
+
+// ── Week view ───────────────────────────────────────────────
+function renderWeek(data) {
+  const el = document.getElementById('dash-content');
+  el.innerHTML = '';
+
+  const days = data.days || [];
+
+  // Aggregate stat cards across the week
+  const totals = days.reduce((acc, d) => {
+    const sc = d.stat_cards || {};
+    acc.tracked_secs += sc.tracked_secs || 0;
+    acc.commits       += sc.commits      || 0;
+    acc.ai_sessions   += sc.ai_sessions  || 0;
+    return acc;
+  }, { tracked_secs: 0, commits: 0, ai_sessions: 0 });
+
+  el.appendChild(renderStatCards({ stat_cards: totals }));
+
+  // Week bar chart: daily screen time
+  const weekCard = document.createElement('div');
+  weekCard.className = 'chart-card';
+  weekCard.style.marginBottom = '24px';
+  weekCard.innerHTML = '<h3>Daily Screen Time</h3>';
+
+  const W = 700, H = 160, padL = 50, padB = 30, padT = 10, padR = 20;
+  const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svgEl.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svgEl.style.width = '100%';
+  weekCard.appendChild(svgEl);
+
+  const svg = d3.select(svgEl);
+  const maxSecs = d3.max(days, d => (d.stat_cards || {}).tracked_secs || 0) || 1;
+  const xScale = d3.scaleBand()
+    .domain(days.map(d => d.date))
+    .range([padL, W - padR])
+    .padding(0.3);
+  const yScale = d3.scaleLinear().domain([0, maxSecs]).range([H - padB, padT]);
+
+  // Y axis ticks
+  [0.25, 0.5, 0.75, 1].forEach(f => {
+    const yv = maxSecs * f;
+    const yp = yScale(yv);
+    svg.append('line').attr('x1', padL).attr('x2', W - padR)
+      .attr('y1', yp).attr('y2', yp).attr('stroke', '#1a1a1a');
+    svg.append('text').attr('x', padL - 6).attr('y', yp + 4)
+      .attr('text-anchor', 'end').attr('fill', '#444').attr('font-size', 10)
+      .text(fmtSecs(yv));
+  });
+
+  const bars = svg.selectAll('rect.wbar').data(days).enter().append('rect')
+    .attr('class', 'wbar')
+    .attr('x', d => xScale(d.date))
+    .attr('width', xScale.bandwidth())
+    .attr('y', d => yScale((d.stat_cards || {}).tracked_secs || 0))
+    .attr('height', d => (H - padB) - yScale((d.stat_cards || {}).tracked_secs || 0))
+    .attr('rx', 3)
+    .attr('fill', '#4a9eff')
+    .attr('opacity', 0.8);
+
+  days.forEach(d => {
+    svg.append('text')
+      .attr('x', xScale(d.date) + xScale.bandwidth() / 2)
+      .attr('y', H - padB + 16)
+      .attr('text-anchor', 'middle').attr('fill', '#555').attr('font-size', 11)
+      .text(new Date(d.date + 'T12:00:00').toLocaleDateString([], { weekday: 'short' }));
+  });
+
+  attachTooltip(bars, d => `${d.date}\n${fmtSecs((d.stat_cards || {}).tracked_secs || 0)} screen time\n${(d.stat_cards || {}).commits || 0} commits`);
+
+  el.appendChild(weekCard);
+
+  // Swimlane across full week
+  el.appendChild(renderSwimLane(days));
+
+  // App breakdown aggregated
+  const appAgg = {};
+  days.forEach(d => (d.app_breakdown || []).forEach(a => {
+    appAgg[a.app] = (appAgg[a.app] || 0) + a.secs;
+  }));
+  const appBreakdown = Object.entries(appAgg)
+    .map(([app, secs]) => ({ app, secs }))
+    .sort((a, b) => b.secs - a.secs);
+
+  const fakeDay = {
+    app_breakdown:    appBreakdown,
+    source_breakdown: (() => {
+      const srcAgg = {};
+      days.forEach(d => (d.source_breakdown || []).forEach(s => {
+        srcAgg[s.source] = (srcAgg[s.source] || 0) + s.secs;
+      }));
+      return Object.entries(srcAgg).map(([source, secs]) => ({ source, secs })).sort((a, b) => b.secs - a.secs);
+    })(),
+  };
+  el.appendChild(renderChartsRow(fakeDay));
+}
+
+// ── Tooltip helper ──────────────────────────────────────────
+function attachTooltip(selection, textFn) {
+  const tip = document.getElementById('dash-tooltip');
+  selection
+    .on('mousemove', function(event, d) {
+      tip.style.display = 'block';
+      tip.style.left = (event.clientX + 14) + 'px';
+      tip.style.top  = (event.clientY - 10) + 'px';
+      tip.textContent = textFn(d);
+    })
+    .on('mouseleave', function() {
+      tip.style.display = 'none';
+    });
+}
 </script>
 </body>
 </html>

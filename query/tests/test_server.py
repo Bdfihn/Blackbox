@@ -35,3 +35,67 @@ def test_list_diary_returns_dates_newest_first(monkeypatch, tmp_path):
 def test_query_requires_question():
     resp = server.app.test_client().post("/api/query", json={"question": "  "})
     assert resp.status_code == 400
+
+
+# ── Dashboard ──────────────────────────────────────────────────────────────────
+
+def _make_point(source, secs, apps=None, metadata=None, text="", window_start="2026-01-01T09:00:00"):
+    """Build a minimal fake Qdrant point object."""
+    class FakePoint:
+        pass
+    p = FakePoint()
+    p.payload = {
+        "source": source,
+        "total_secs": secs,
+        "apps": apps or [],
+        "text": text,
+        "window_start": window_start,
+        "metadata": metadata or {},
+    }
+    return p
+
+
+def test_dashboard_rejects_invalid_date():
+    resp = server.app.test_client().get("/api/dashboard/not-a-date")
+    assert resp.status_code == 400
+
+
+def test_dashboard_week_rejects_invalid_date():
+    resp = server.app.test_client().get("/api/dashboard/week/not-a-date")
+    assert resp.status_code == 400
+
+
+def test_dashboard_returns_expected_shape(monkeypatch):
+    pts = [
+        _make_point("activitywatch", 3600, apps=["VS Code"],
+                    text="[2026-01-01 09:00-10:00] VS Code (1h)",
+                    window_start="2026-01-01T09:00:00"),
+        _make_point("git", 0, text="[2026-01-01 10:00] Git commit",
+                    window_start="2026-01-01T10:00:00"),
+        _make_point("agy", 900, text="[2026-01-01 11:00] Antigravity session",
+                    window_start="2026-01-01T11:00:00"),
+    ]
+    monkeypatch.setattr(server, "_scroll_all", lambda *a, **kw: pts)
+
+    resp = server.app.test_client().get("/api/dashboard/2026-01-01")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["date"] == "2026-01-01"
+    assert data["stat_cards"]["tracked_secs"] == 3600
+    assert data["stat_cards"]["commits"] == 1
+    assert data["stat_cards"]["ai_sessions"] == 1
+    assert data["app_breakdown"][0]["app"] == "VS Code"
+    assert len(data["ai_sessions"]) == 1
+    assert data["health"] is None
+
+
+def test_dashboard_week_returns_7_days(monkeypatch):
+    monkeypatch.setattr(server, "_scroll_all", lambda *a, **kw: [])
+
+    resp = server.app.test_client().get("/api/dashboard/week/2026-01-07")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["week_ending"] == "2026-01-07"
+    assert len(data["days"]) == 7
+    assert data["days"][0]["date"] == "2026-01-01"
+    assert data["days"][-1]["date"] == "2026-01-07"

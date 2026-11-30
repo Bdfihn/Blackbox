@@ -1,11 +1,13 @@
 """
 server.py — Lightweight Flask server for the query UI.
-Serves the web interface at port 8080 and exposes /api/query.
+Serves the web interface at port 8080 and exposes /api/query and /api/dashboard.
 """
 
 import os
 import re
 import logging
+from collections import defaultdict
+from datetime import datetime, timedelta
 from pathlib import Path
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
@@ -125,6 +127,138 @@ def delete_diary(date: str):
         return jsonify({"error": "Not found"}), 404
 
     return jsonify({"deleted": date, "chunks_removed": len(chunk_ids)})
+
+
+def _aggregate_day(date: str) -> dict:
+    """Aggregate Qdrant chunks for one date into dashboard data."""
+    points = _scroll_all(build_date_filter(date), with_payload=True)
+
+    stat_tracked_secs   = 0
+    stat_commits        = 0
+    stat_ai_sessions    = 0
+    app_secs: dict[str, float]    = defaultdict(float)
+    source_secs: dict[str, float] = defaultdict(float)
+    timeline_bars: list[dict]     = []
+    health: dict                  = {}
+    ai_sessions: list[dict]       = []
+
+    for p in points:
+        pay    = p.payload or {}
+        source = pay.get("source", "unknown")
+        secs   = pay.get("total_secs") or 0
+        wstart = pay.get("window_start", "")
+        text   = pay.get("text", "")
+        apps   = pay.get("apps") or []
+        meta   = pay.get("metadata") or {}
+        kind   = meta.get("kind", "")
+
+        # ── Stat cards ────────────────────────────────────────────────────────
+        if source == "activitywatch":
+            stat_tracked_secs += secs
+        elif source == "git":
+            stat_commits += 1
+        elif source in ("agy", "claude_code"):
+            stat_ai_sessions += 1
+
+        # ── App breakdown (AW only, top app per chunk) ────────────────────────
+        if source == "activitywatch" and apps:
+            app_secs[apps[0]] += secs
+
+        # ── Source breakdown ──────────────────────────────────────────────────
+        source_secs[source] += max(secs, 1)  # count-ish even for zero-secs chunks
+
+        # ── Timeline bars ─────────────────────────────────────────────────────
+        if wstart and secs > 0:
+            # Clip label to first 80 chars so tooltip stays readable
+            label = text[:80].lstrip("[")
+            timeline_bars.append({
+                "source": source,
+                "start":  wstart,
+                "secs":   secs,
+                "label":  label,
+            })
+
+        # ── Health card ───────────────────────────────────────────────────────
+        if source == "iphone_health":
+            if kind == "sleep":
+                health["sleep_secs"] = secs
+                # Parse stage breakdown from text
+                for stage, key in [("Deep", "deep_secs"), ("REM", "rem_secs"), ("Core", "core_secs")]:
+                    m = re.search(rf"{stage} (\d+)h (\d+)m", text)
+                    if not m:
+                        m = re.search(rf"{stage} (\d+)m", text)
+                        if m:
+                            health[key] = int(m.group(1)) * 60
+                    else:
+                        health[key] = int(m.group(1)) * 3600 + int(m.group(2)) * 60
+
+            elif kind == "vitals":
+                m = re.search(r"resting HR (\d+)bpm", text)
+                if m:
+                    health["resting_hr"] = int(m.group(1))
+                m = re.search(r"HRV (\d+)ms", text)
+                if m:
+                    health["hrv_ms"] = int(m.group(1))
+
+            elif kind == "workout":
+                workouts = health.setdefault("workouts", [])
+                # Text format: "[YYYY-MM-DD HH:MM] WorkoutName: 32m 15s, ..."
+                m = re.match(r"\[.*?\] (.+?):", text)
+                wtype = m.group(1) if m else "Workout"
+                workouts.append({"type": wtype, "secs": secs, "text": text})
+
+        # ── AI sessions ───────────────────────────────────────────────────────
+        if source in ("agy", "claude_code"):
+            ai_sessions.append({
+                "source":  source,
+                "start":   wstart,
+                "secs":    secs,
+                "summary": text,
+            })
+
+    # Sort app breakdown descending
+    sorted_apps = sorted(app_secs.items(), key=lambda x: x[1], reverse=True)
+    app_breakdown = [{"app": a, "secs": int(s)} for a, s in sorted_apps]
+
+    sorted_sources = sorted(source_secs.items(), key=lambda x: x[1], reverse=True)
+    source_breakdown = [{"source": s, "secs": int(v)} for s, v in sorted_sources]
+
+    timeline_bars.sort(key=lambda b: b["start"])
+
+    return {
+        "date": date,
+        "stat_cards": {
+            "tracked_secs":  int(stat_tracked_secs),
+            "commits":       stat_commits,
+            "ai_sessions":   stat_ai_sessions,
+        },
+        "app_breakdown":    app_breakdown,
+        "source_breakdown": source_breakdown,
+        "timeline_bars":    timeline_bars,
+        "health":           health or None,
+        "ai_sessions":      sorted(ai_sessions, key=lambda s: s["start"]),
+    }
+
+
+@app.route("/api/dashboard/<date>", methods=["GET"])
+def get_dashboard(date: str):
+    """Return aggregated dashboard data for a single date."""
+    if not _valid_date(date):
+        return jsonify({"error": "Invalid date format"}), 400
+    return jsonify(_aggregate_day(date))
+
+
+@app.route("/api/dashboard/week/<date>", methods=["GET"])
+def get_dashboard_week(date: str):
+    """Return aggregated dashboard data for the 7-day week ending on <date>."""
+    if not _valid_date(date):
+        return jsonify({"error": "Invalid date format"}), 400
+    end_dt = datetime.strptime(date, "%Y-%m-%d")
+    days = []
+    for offset in range(6, -1, -1):
+        d = (end_dt - timedelta(days=offset)).strftime("%Y-%m-%d")
+        days.append(_aggregate_day(d))
+    return jsonify({"week_ending": date, "days": days})
 
 
 if __name__ == "__main__":
