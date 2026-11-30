@@ -37,6 +37,12 @@ def test_query_requires_question():
     assert resp.status_code == 400
 
 
+def test_favicon():
+    resp = server.app.test_client().get("/favicon.ico")
+    assert resp.status_code == 200
+    assert "image/svg+xml" in resp.content_type
+
+
 # ── Dashboard ──────────────────────────────────────────────────────────────────
 
 def _make_point(source, secs, apps=None, metadata=None, text="", window_start="2026-01-01T09:00:00"):
