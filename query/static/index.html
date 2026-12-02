@@ -100,11 +100,20 @@
     background: #1a1a1a;
     border: 1px solid #2e2e2e;
     color: #888;
-    padding: 12px 12px;
+    padding: 12px 10px;
     border-radius: 8px;
     font-size: 13px;
     outline: none;
-    width: 140px;
+    width: 132px;
+  }
+
+  .filter-badge {
+    background: #1a2433;
+    border: 1px solid #2c4363;
+    color: #8ab4f8;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 11px;
   }
 
   .search-box button {
@@ -593,7 +602,8 @@
   <div id="search-view">
     <div class="search-box">
       <input type="text" id="question" placeholder="What were you working on last Tuesday afternoon?" />
-      <input type="date" id="date-filter" class="date-input" title="Filter by date (optional)" />
+      <input type="date" id="date-from" class="date-input" title="From date (optional — inferred from question if blank)" />
+      <input type="date" id="date-to" class="date-input" title="To date (optional)" />
       <button id="search-btn" onclick="doSearch()">Ask</button>
     </div>
     <div id="result"></div>
@@ -690,7 +700,8 @@ document.getElementById('question').addEventListener('keydown', e => {
 async function doSearch() {
   const q = document.getElementById('question').value.trim();
   if (!q) return;
-  const dateFilter = document.getElementById('date-filter').value;
+  const dateFrom = document.getElementById('date-from').value;
+  const dateTo = document.getElementById('date-to').value;
   const btn = document.getElementById('search-btn');
   const resultEl = document.getElementById('result');
 
@@ -699,17 +710,29 @@ async function doSearch() {
 
   try {
     const body = { question: q };
-    if (dateFilter) body.date = dateFilter;
+    if (dateFrom) body.date_from = dateFrom;
+    if (dateTo) body.date_to = dateTo;
     const res = await fetch('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
 
     const chunksHtml = (data.retrieved_chunks || []).map(c =>
       `<div class="chunk">${escHtml(c.text || '')}</div>`
     ).join('');
+
+    const rf = data.resolved_filter || {};
+    let filterLabel = '';
+    if (rf.date_from && rf.date_to) {
+      filterLabel = rf.date_from === rf.date_to ? rf.date_from : `${rf.date_from} → ${rf.date_to}`;
+    } else {
+      filterLabel = 'all dates';
+    }
+    if (rf.mode) filterLabel += ` · ${rf.mode}`;
+    const filterBadge = `<span class="filter-badge">${escHtml(filterLabel)}</span>`;
 
     const sourceBadges = (data.sources || []).map(s =>
       `<span class="source-badge">${escHtml(s)}</span>`
@@ -719,7 +742,7 @@ async function doSearch() {
       <div class="answer-block">
         <div class="label">Answer</div>
         <p>${escHtml(data.answer || 'No answer returned.')}</p>
-        ${sourceBadges ? `<div class="sources">${sourceBadges}</div>` : ''}
+        <div class="sources">${filterBadge}${sourceBadges}</div>
         ${chunksHtml ? `
           <button class="chunks-toggle" onclick="toggleChunks(this)">Show retrieved chunks (${data.retrieved_chunks.length})</button>
           <div class="chunks-list">${chunksHtml}</div>

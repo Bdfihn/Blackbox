@@ -42,6 +42,33 @@ def test_query_handles_missing_json_body():
     assert resp.status_code == 400
 
 
+def test_query_rejects_invalid_date_range():
+    resp = server.app.test_client().post("/api/query", json={"question": "hi", "date_from": "bad"})
+    assert resp.status_code == 400
+
+
+def test_query_passes_date_range_to_answer(monkeypatch):
+    captured = {}
+
+    def fake_answer(question, **kwargs):
+        captured["question"] = question
+        captured.update(kwargs)
+        return {"answer": "ok", "sources": [], "retrieved_chunks": [], "resolved_filter": {}}
+
+    monkeypatch.setattr(server, "answer", fake_answer)
+    resp = server.app.test_client().post(
+        "/api/query",
+        json={"question": "commits", "date_from": "2026-11-23", "date_to": "2026-11-29"},
+    )
+    assert resp.status_code == 200
+    assert captured == {
+        "question": "commits",
+        "date_filter": None,
+        "date_from": "2026-11-23",
+        "date_to": "2026-11-29",
+    }
+
+
 def test_favicon():
     resp = server.app.test_client().get("/favicon.ico")
     assert resp.status_code == 200

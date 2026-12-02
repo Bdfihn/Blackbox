@@ -61,14 +61,23 @@ def favicon():
 @app.route("/api/query", methods=["POST"])
 def query():
     data = request.get_json(silent=True) or {}
-    question = (data.get("question") or "").strip() if isinstance(data, dict) else ""
-    date_filter = data.get("date") if isinstance(data, dict) else None  # optional YYYY-MM-DD
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request body"}), 400
+
+    question = (data.get("question") or "").strip()
+    date_filter = data.get("date")       # optional YYYY-MM-DD
+    date_from   = data.get("date_from")  # optional YYYY-MM-DD
+    date_to     = data.get("date_to")    # optional YYYY-MM-DD
 
     if not question:
         return jsonify({"error": "question is required"}), 400
 
-    log.info(f"Query: {question!r} (date_filter={date_filter})")
-    result = answer(question, date_filter=date_filter)
+    for d in (date_filter, date_from, date_to):
+        if d and not _valid_date(d):
+            return jsonify({"error": "Invalid date format"}), 400
+
+    log.info(f"Query: {question!r} (date={date_filter}, range={date_from}..{date_to})")
+    result = answer(question, date_filter=date_filter, date_from=date_from, date_to=date_to)
     return jsonify(result)
 
 
