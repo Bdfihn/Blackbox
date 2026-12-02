@@ -135,8 +135,9 @@ def upsert_chunks(chunks: list[Chunk], date_str: str):
         return
 
     points = []
-    for chunk in chunks:
-        chunk_id = hashlib.md5(chunk.text.encode()).hexdigest()
+    for idx, chunk in enumerate(chunks):
+        key = f"{chunk.source}|{chunk.window_start}|{idx}|{chunk.text}"
+        chunk_id = hashlib.md5(key.encode()).hexdigest()
         vector = embed(chunk.text)
         points.append(PointStruct(
             id=chunk_id,
@@ -268,10 +269,21 @@ def run_etl(target_date: datetime | None = None):
         log.warning(f"iPhone ingestion failed, continuing without it: {e}")
 
     all_chunks: list[Chunk] = []
+    source_failed = False
     for source in sources:
-        all_chunks.extend(source.get_chunks(start, end))
+        try:
+            all_chunks.extend(source.get_chunks(start, end))
+            if getattr(source, "last_error", False):
+                source_failed = True
+        except Exception as exc:
+            source_failed = True
+            log.error(f"Source {type(source).__name__} failed: {exc}")
 
     all_chunks.sort(key=lambda c: c.window_start)
+
+    if not all_chunks and source_failed:
+        log.warning(f"Skipping overwrite for {date_str}: 0 chunks collected and at least one source failed.")
+        return
 
     upsert_chunks(all_chunks, date_str)
 

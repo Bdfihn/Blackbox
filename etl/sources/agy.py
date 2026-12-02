@@ -9,22 +9,13 @@ from pathlib import Path
 from .base import (
     Chunk,
     fmt_duration,
+    parse_iso_ts,
+    summarize_session,
     _trim_user_text,
     _MAX_ASSISTANT_CHARS,
 )
 
 log = logging.getLogger(__name__)
-
-_SUMMARY_PROMPT = (
-    "You are summarizing a coding session for a personal diary. "
-    "The input is a transcript of a conversation between a developer and an AI assistant. "
-    "Write exactly 2-3 sentences in first person describing what was worked on. "
-    "Focus on what was built, fixed, or decided — not the back-and-forth dialogue. "
-    "Name specific files, features, bugs, and decisions. "
-    "No filler phrases, no markdown, no bullet points, no advice. "
-    "Start directly with the work, e.g. \"Debugged the rate-limiting bug in api.py...\" "
-    "or \"Built the auth flow and wired it to the database.\""
-)
 
 _USER_REQUEST_RE = re.compile(r"<USER_REQUEST>(.*?)</USER_REQUEST>", re.DOTALL)
 
@@ -38,13 +29,6 @@ def _clean_user_text(content: str) -> str:
     if text.startswith("/") or text.startswith("[Request interrupted"):
         return ""
     return _trim_user_text(text)
-
-
-def _parse_ts(raw: str) -> datetime | None:
-    try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except (ValueError, AttributeError):
-        return None
 
 
 def _project_name_from_uri(uri: str) -> str:
@@ -144,7 +128,7 @@ def _extract_messages(
         raw = r.get("created_at")
         if not raw:
             continue
-        ts = _parse_ts(raw)
+        ts = parse_iso_ts(raw)
         if not ts or not (start <= ts.astimezone(local_tz) < end):
             continue
 
@@ -231,7 +215,7 @@ class AgySource:
                 raw = r.get("created_at")
                 if not raw:
                     continue
-                ts = _parse_ts(raw)
+                ts = parse_iso_ts(raw)
                 if ts and start <= ts.astimezone(self._local_tz) < end:
                     result.append(ts)
         return result
@@ -292,12 +276,4 @@ class AgySource:
         )
 
     def _summarize(self, content: str) -> str:
-        response = self._ollama.chat(
-            model=self._llm_model,
-            messages=[
-                {"role": "system", "content": _SUMMARY_PROMPT},
-                {"role": "user", "content": content},
-            ],
-            options={"num_ctx": self._num_ctx},
-        )
-        return response["message"]["content"].strip()
+        return summarize_session(self._ollama, self._llm_model, self._num_ctx, content)

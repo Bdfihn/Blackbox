@@ -10,6 +10,47 @@ _BUILD_OUTPUT_INLINE_RE = re.compile(r"\n(?:#\d+[\s\[]|PS [A-Z]:\\)")
 
 _MAX_USER_CHARS = 400
 _MAX_ASSISTANT_CHARS = 600
+_MAX_SESSION_TRANSCRIPT_CHARS = 60_000
+
+SESSION_SUMMARY_PROMPT = (
+    "You are summarizing a coding session for a personal diary. "
+    "The input is a transcript of a conversation between a developer and an AI assistant. "
+    "Write exactly 2-3 sentences in first person describing what was worked on. "
+    "Focus on what was built, fixed, or decided — not the back-and-forth dialogue. "
+    "Name specific files, features, bugs, and decisions. "
+    "No filler phrases, no markdown, no bullet points, no advice. "
+    "Start directly with the work, e.g. \"Debugged the rate-limiting bug in api.py...\" "
+    "or \"Built the auth flow and wired it to the database.\""
+)
+
+
+def parse_iso_ts(raw: str) -> datetime | None:
+    """Parse an ISO-8601 timestamp string (handling trailing 'Z'), or return None."""
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def _compact_transcript(content: str, max_chars: int = _MAX_SESSION_TRANSCRIPT_CHARS) -> str:
+    """Keep head and tail of overly long transcripts so Ollama never silently drops the start."""
+    if len(content) <= max_chars:
+        return content
+    half = (max_chars - 40) // 2
+    return f"{content[:half]}\n\n[... middle truncated ...]\n\n{content[-half:]}"
+
+
+def summarize_session(ollama_client, model: str, num_ctx: int, content: str) -> str:
+    """Summarize a coding session transcript using the shared prompt."""
+    response = ollama_client.chat(
+        model=model,
+        messages=[
+            {"role": "system", "content": SESSION_SUMMARY_PROMPT},
+            {"role": "user", "content": _compact_transcript(content)},
+        ],
+        options={"num_ctx": num_ctx},
+    )
+    return response["message"]["content"].strip()
 
 
 def _trim_user_text(text: str) -> str:

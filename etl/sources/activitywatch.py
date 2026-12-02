@@ -101,12 +101,15 @@ class ActivityWatchSource:
     def __init__(self, aw_base: str, local_tz: zoneinfo.ZoneInfo):
         self._aw_base = aw_base
         self._local_tz = local_tz
+        self.last_error = False
 
     def get_chunks(self, start: datetime, end: datetime) -> list[Chunk]:
+        self.last_error = False
         try:
             bucket_ids = self._fetch_buckets()
             log.info(f"Found ActivityWatch buckets: {bucket_ids}")
         except Exception as e:
+            self.last_error = True
             log.error(f"Could not reach ActivityWatch at {self._aw_base}: {e}")
             return []
 
@@ -123,6 +126,7 @@ class ActivityWatchSource:
                     events = _clip_events(events, active)
                 chunks.extend(self._render_episodes(self._build_episodes(events)))
             except Exception as e:
+                self.last_error = True
                 log.error(f"  Error fetching {bucket_id}: {e}")
         chunks.sort(key=lambda c: c.window_start)
         return chunks

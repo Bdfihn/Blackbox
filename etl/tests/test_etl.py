@@ -134,3 +134,49 @@ def test_embed_chunks_and_pools_large_text_without_truncating(monkeypatch):
     assert len(vec) == 2
     mag = sum(x * x for x in vec)
     assert abs(mag - 1.0) < 1e-5
+
+
+def test_upsert_chunks_assigns_distinct_ids_for_identical_text(monkeypatch):
+    mock_qdrant = MagicMock()
+    monkeypatch.setattr(etl, "qdrant", mock_qdrant)
+    monkeypatch.setattr(etl, "embed", lambda text: [0.1] * 768)
+
+    chunks = [
+        Chunk(window_start="2024-01-15T09:00:00", text="Identical text", source="activitywatch"),
+        Chunk(window_start="2024-01-15T09:05:00", text="Identical text", source="activitywatch"),
+    ]
+    etl.upsert_chunks(chunks, "2024-01-15")
+
+    points = mock_qdrant.upsert.call_args[1]["points"]
+    assert len(points) == 2
+    assert points[0].id != points[1].id
+
+
+def test_run_etl_skips_overwrite_when_empty_and_source_failed(monkeypatch, tmp_path):
+    diary_file = tmp_path / "2024-01-15.md"
+    diary_file.write_text("# 2024-01-15\n\nExisting entry.\n", encoding="utf-8")
+
+    monkeypatch.setattr(etl, "DIARY_DIR", tmp_path)
+    monkeypatch.setattr(etl, "GIT_REPOS_ROOT", "")
+    monkeypatch.setattr(etl, "CLAUDE_TRANSCRIPTS", "")
+    monkeypatch.setattr(etl, "AGY_ROOT", "")
+    monkeypatch.setattr(etl, "ensure_collection", lambda: None)
+    monkeypatch.setattr(etl, "find_backup", lambda: None)
+
+    mock_upsert = MagicMock()
+    monkeypatch.setattr(etl, "upsert_chunks", mock_upsert)
+
+    class FailingAW:
+        def __init__(self, *args):
+            self.last_error = True
+
+        def get_chunks(self, start, end):
+            return []
+
+    monkeypatch.setattr(etl, "ActivityWatchSource", FailingAW)
+
+    from datetime import datetime
+    etl.run_etl(datetime(2024, 1, 15, tzinfo=etl.LOCAL_TZ))
+
+    mock_upsert.assert_not_called()
+    assert "Existing entry." in diary_file.read_text(encoding="utf-8")
