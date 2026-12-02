@@ -50,8 +50,10 @@ services:
     build:
       context: ./query
     container_name: blackbox-query
+    restart: unless-stopped
     depends_on:
-      - qdrant
+      qdrant:
+        condition: service_healthy
     ports:
       - "8080:8080"
     volumes:

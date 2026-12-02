@@ -16,5 +16,9 @@ docker compose -f "C:\Users\Bdfihn\Code\Blackbox\docker-compose.yml" up -d qdran
 :: Run ETL (exits when done)
 docker compose -f "C:\Users\Bdfihn\Code\Blackbox\docker-compose.yml" run --rm etl
 
-:: Tear down containers now that ETL is complete; Ollama stays up as part of the shared AI stack
-docker compose -f "C:\Users\Bdfihn\Code\Blackbox\docker-compose.yml" down
+:: Tear down Blackbox containers only if the query UI isn't running; Ollama stays up as part of the shared AI stack
+set "QUERY_RUNNING="
+for /f "delims=" %%i in ('docker ps -q -f "name=^/blackbox-query$" -f "status=running"') do set "QUERY_RUNNING=%%i"
+if not defined QUERY_RUNNING (
+    docker compose -f "C:\Users\Bdfihn\Code\Blackbox\docker-compose.yml" down
+)
