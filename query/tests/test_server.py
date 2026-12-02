@@ -37,6 +37,11 @@ def test_query_requires_question():
     assert resp.status_code == 400
 
 
+def test_query_handles_missing_json_body():
+    resp = server.app.test_client().post("/api/query", data="", content_type="text/plain")
+    assert resp.status_code == 400
+
+
 def test_favicon():
     resp = server.app.test_client().get("/favicon.ico")
     assert resp.status_code == 200
@@ -105,3 +110,37 @@ def test_dashboard_week_returns_7_days(monkeypatch):
     assert len(data["days"]) == 7
     assert data["days"][0]["date"] == "2026-01-01"
     assert data["days"][-1]["date"] == "2026-01-07"
+
+
+def test_dashboard_aggregates_steps_vitals_social_and_commits(monkeypatch):
+    pts = [
+        _make_point("iphone_health", 3600,
+                    text="[2026-01-01 09:00] Activity: 1200 steps, avg HR 82bpm.",
+                    window_start="2026-01-01T09:00:00"),
+        _make_point("iphone_health", 3600,
+                    text="[2026-01-01 10:00] Activity: 800 steps.",
+                    window_start="2026-01-01T10:00:00"),
+        _make_point("iphone_health", 0, metadata={"kind": "vitals"},
+                    text="[2026-01-01 04:00] Daily vitals: resting HR 60bpm, HRV 52ms, walking HR avg 98bpm, VO2 max 45.2 ml/kg/min, 35 exercise min, 40 min daylight.",
+                    window_start="2026-01-01T04:00:00"),
+        _make_point("iphone_social", 900, apps=["Messages"],
+                    metadata={"event_count": 4, "contacts": ["Alice", "Bob"]},
+                    text="[2026-01-01 12:00] Social activity: 4 Messages. Contacts: Alice, Bob.",
+                    window_start="2026-01-01T12:00:00"),
+        _make_point("git", 0, apps=["Blackbox"],
+                    text='[2026-01-01 14:00] Git commit in Blackbox by User: "fix bugs" (abc1234)',
+                    window_start="2026-01-01T14:00:00"),
+    ]
+    monkeypatch.setattr(server, "_scroll_all", lambda *a, **kw: pts)
+
+    resp = server.app.test_client().get("/api/dashboard/2026-01-01")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["health"]["steps"] == 2000
+    assert data["health"]["walking_hr"] == 98
+    assert data["health"]["vo2_max"] == 45.2
+    assert data["health"]["exercise_min"] == 35
+    assert data["health"]["daylight_min"] == 40
+    assert data["social"] == {"events": 4, "contacts": ["Alice", "Bob"]}
+    assert len(data["commits"]) == 1
+    assert data["commits"][0]["repo"] == "Blackbox"

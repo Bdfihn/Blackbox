@@ -60,9 +60,9 @@ def favicon():
 
 @app.route("/api/query", methods=["POST"])
 def query():
-    data = request.json
-    question = data.get("question", "").strip()
-    date_filter = data.get("date")  # optional YYYY-MM-DD
+    data = request.get_json(silent=True) or {}
+    question = (data.get("question") or "").strip() if isinstance(data, dict) else ""
+    date_filter = data.get("date") if isinstance(data, dict) else None  # optional YYYY-MM-DD
 
     if not question:
         return jsonify({"error": "question is required"}), 400
@@ -146,6 +146,9 @@ def _aggregate_day(date: str) -> dict:
     timeline_bars: list[dict]     = []
     health: dict                  = {}
     ai_sessions: list[dict]       = []
+    commits: list[dict]           = []
+    social_events                 = 0
+    social_contacts: set[str]     = set()
 
     for p in points:
         pay    = p.payload or {}
@@ -162,6 +165,11 @@ def _aggregate_day(date: str) -> dict:
             stat_tracked_secs += secs
         elif source == "git":
             stat_commits += 1
+            commits.append({
+                "start": wstart,
+                "repo":  apps[0] if apps else "",
+                "text":  text,
+            })
         elif source in ("agy", "claude_code"):
             stat_ai_sessions += 1
 
@@ -198,12 +206,17 @@ def _aggregate_day(date: str) -> dict:
                         health[key] = int(m.group(1)) * 3600 + int(m.group(2)) * 60
 
             elif kind == "vitals":
-                m = re.search(r"resting HR (\d+)bpm", text)
-                if m:
-                    health["resting_hr"] = int(m.group(1))
-                m = re.search(r"HRV (\d+)ms", text)
-                if m:
-                    health["hrv_ms"] = int(m.group(1))
+                for pattern, key, cast in [
+                    (r"resting HR (\d+)bpm", "resting_hr", int),
+                    (r"HRV (\d+)ms", "hrv_ms", int),
+                    (r"walking HR avg (\d+)bpm", "walking_hr", int),
+                    (r"VO2 max ([\d.]+) ml/kg/min", "vo2_max", float),
+                    (r"(\d+) exercise min", "exercise_min", int),
+                    (r"(\d+) min daylight", "daylight_min", int),
+                ]:
+                    m = re.search(pattern, text)
+                    if m:
+                        health[key] = cast(m.group(1))
 
             elif kind == "workout":
                 workouts = health.setdefault("workouts", [])
@@ -211,6 +224,17 @@ def _aggregate_day(date: str) -> dict:
                 m = re.match(r"\[.*?\] (.+?):", text)
                 wtype = m.group(1) if m else "Workout"
                 workouts.append({"type": wtype, "secs": secs, "text": text})
+
+            else:
+                m = re.search(r"(\d+) steps", text)
+                if m:
+                    health["steps"] = health.get("steps", 0) + int(m.group(1))
+
+        # ── Social summary ────────────────────────────────────────────────────
+        if source == "iphone_social":
+            social_events += meta.get("event_count", 0)
+            for contact in meta.get("contacts") or []:
+                social_contacts.add(contact)
 
         # ── AI sessions ───────────────────────────────────────────────────────
         if source in ("agy", "claude_code"):
@@ -229,6 +253,11 @@ def _aggregate_day(date: str) -> dict:
     source_breakdown = [{"source": s, "secs": int(v)} for s, v in sorted_sources]
 
     timeline_bars.sort(key=lambda b: b["start"])
+    social = (
+        {"events": social_events, "contacts": sorted(social_contacts)}
+        if social_events or social_contacts
+        else None
+    )
 
     return {
         "date": date,
@@ -241,6 +270,8 @@ def _aggregate_day(date: str) -> dict:
         "source_breakdown": source_breakdown,
         "timeline_bars":    timeline_bars,
         "health":           health or None,
+        "social":           social,
+        "commits":          sorted(commits, key=lambda c: c["start"]),
         "ai_sessions":      sorted(ai_sessions, key=lambda s: s["start"]),
     }
 
