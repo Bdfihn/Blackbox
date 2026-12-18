@@ -347,10 +347,10 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
   drawer.innerHTML = `
     ${header(
       `${dot(detail.category)}${escapeHtml(detail.name)}`,
-      `${detail.category} · ${detail.type} · ${formatDuration(rangeSecs)} from ${rangeText}`,
-      `<button class="btn" data-edit>Edit</button>`
+      `${formatDuration(rangeSecs)} from ${rangeText}`,
+      ""
     )}
-    <div class="drawer-row" data-edit-row hidden style="flex-wrap:wrap">
+    <div class="drawer-row" style="flex-wrap:wrap">
       <input type="text" data-name value="${escapeHtml(detail.name)}" style="flex:1;min-width:140px">
       <select data-type>${SUBJECT_TYPES.map((t) => `<option ${t === detail.type ? "selected" : ""}>${t}</option>`).join("")}</select>
       <select data-category>${CATEGORIES.map((c) => `<option ${c === detail.category ? "selected" : ""}>${c}</option>`).join("")}</select>
@@ -403,10 +403,6 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
   `;
 
   drawer.querySelector("[data-close]")?.addEventListener("click", close);
-  drawer.querySelector("[data-edit]")?.addEventListener("click", () => {
-    const row = drawer.querySelector("[data-edit-row]") as HTMLElement;
-    row.hidden = !row.hidden;
-  });
   wireToggles(drawer);
   drawer.querySelector("[data-save]")?.addEventListener("click", async () => {
     const name = (drawer.querySelector("[data-name]") as HTMLInputElement).value.trim();

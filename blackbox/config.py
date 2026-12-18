@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import os
 from pathlib import Path
 import tomllib
@@ -114,3 +114,12 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
         iphone_backup_password=os.getenv("IPHONE_BACKUP_PASSWORD", ""),
         self_phone=os.getenv("SELF_PHONE", ""),
     )
+
+
+MODEL_ROLES = ("title", "ask", "classify", "summarize")
+
+
+def with_overrides(cfg: AppConfig, values: dict[str, str]) -> AppConfig:
+    models = replace(cfg.models, **{role: values[f"models.{role}"] for role in MODEL_ROLES if values.get(f"models.{role}")})
+    hour = int(values["day_boundary_hour"]) if "day_boundary_hour" in values else cfg.day_boundary_hour
+    return replace(cfg, day_boundary_hour=hour, models=models)

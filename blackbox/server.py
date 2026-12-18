@@ -10,13 +10,14 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .activities import get_activity_detail
 from .ask import DailySuggestions, stream_ask
-from .config import AppConfig, load_config
-from .db import connect_ro, connect_rw, init_db
+from .config import MODEL_ROLES, AppConfig, load_config, with_overrides
+from .db import connect_ro, connect_rw, init_db, read_settings, regroup_days, write_settings
 from .llm import OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
 from .subjects import list_subjects, reassign_alias, subject_detail, update_subject
@@ -48,6 +49,15 @@ class AliasUpdate(BaseModel):
     category: str | None = None
 
 
+class SettingsUpdate(BaseModel):
+    day_boundary_hour: int | None = None
+    models: dict[str, str] | None = None
+
+
+def _restart_process() -> None:
+    os._exit(0)
+
+
 class IngestRequest(BaseModel):
     date: str
 
@@ -59,8 +69,9 @@ def _valid_date(raw: str) -> str:
         raise HTTPException(status_code=400, detail=f"Invalid date: {raw}") from exc
 
 
-def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> FastAPI:
-    config = cfg or load_config()
+def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, restart=_restart_process) -> FastAPI:
+    base = cfg or load_config()
+    config = with_overrides(base, read_settings(base.db_path))
     llm = OllamaGateway(config)
     pipe = runner or Pipeline(config, llm=llm)
 
@@ -69,6 +80,10 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
         conn = connect_rw(config.db_path)
         try:
             init_db(conn, config.tz, config.day_boundary_hour)
+            built = conn.execute("SELECT value FROM settings WHERE key = 'built_boundary'").fetchone()
+            if built and int(built["value"]) != config.day_boundary_hour:
+                regroup_days(conn, config.tz, config.day_boundary_hour)
+            write_settings(conn, {"built_boundary": str(config.day_boundary_hour)})
         finally:
             conn.close()
 
@@ -333,6 +348,62 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
         return {"ingested": day, "touched_days": touched}
 
     suggestions = DailySuggestions()
+
+    @app.get("/api/settings")
+    def get_settings():
+        try:
+            available = sorted(m.model for m in llm.client.list().models)
+            ollama_ok = True
+        except Exception:
+            available, ollama_ok = [], False
+        conn = connect_ro(config.db_path)
+        try:
+            spans = {
+                r["source"]: r
+                for r in conn.execute(
+                    "SELECT source, MIN(logical_day) AS first_day, MAX(logical_day) AS last_day, MAX(end) AS last_data FROM v_coverage GROUP BY source"
+                )
+            }
+        finally:
+            conn.close()
+        sources = []
+        for name in sorted(set(spans) | set(pipe.status)):
+            span = spans.get(name)
+            run = pipe.status.get(name, {})
+            sources.append({
+                "name": name,
+                "ok": run.get("ok"),
+                "error": run.get("error"),
+                "last_run": run.get("last_run"),
+                "first_day": span["first_day"] if span else None,
+                "last_day": span["last_day"] if span else None,
+                "last_data": span["last_data"] if span else None,
+            })
+        return {
+            "day_boundary_hour": config.day_boundary_hour,
+            "models": {role: getattr(config.models, role) for role in MODEL_ROLES},
+            "ollama_ok": ollama_ok,
+            "available_models": available,
+            "sources": sources,
+        }
+
+    @app.put("/api/settings")
+    def put_settings(body: SettingsUpdate):
+        values: dict[str, str] = {}
+        if body.day_boundary_hour is not None:
+            if not 0 <= body.day_boundary_hour <= 23:
+                raise HTTPException(status_code=400, detail="Hour must be 0-23")
+            values["day_boundary_hour"] = str(body.day_boundary_hour)
+        for role, model in (body.models or {}).items():
+            if role not in MODEL_ROLES or not model.strip():
+                raise HTTPException(status_code=400, detail=f"Invalid model setting: {role}")
+            values[f"models.{role}"] = model.strip()
+        conn = connect_rw(config.db_path)
+        try:
+            write_settings(conn, values)
+        finally:
+            conn.close()
+        return JSONResponse({"restarting": True}, background=BackgroundTask(restart))
 
     @app.get("/api/suggestions")
     async def get_suggestions():

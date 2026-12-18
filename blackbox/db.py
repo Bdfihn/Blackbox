@@ -77,6 +77,11 @@ CREATE TABLE IF NOT EXISTS coverage (
 
 CREATE INDEX IF NOT EXISTS idx_coverage_source_start ON coverage(source, start, end);
 
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS stale_days (
     logical_day TEXT PRIMARY KEY
 );
@@ -316,6 +321,51 @@ def init_db(conn: sqlite3.Connection, tz: ZoneInfo, boundary_hour: int = 4) -> N
     )
     conn.executescript(views_sql(boundary_hour))
     conn.commit()
+
+
+def read_settings(db_path: str | Path) -> dict[str, str]:
+    conn = connect_rw(db_path)
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        return {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
+    finally:
+        conn.close()
+
+
+def write_settings(conn: sqlite3.Connection, values: dict[str, str]) -> None:
+    with conn:
+        conn.executemany(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            list(values.items()),
+        )
+
+
+def regroup_days(conn: sqlite3.Connection, tz: ZoneInfo, boundary_hour: int) -> None:
+    rows = conn.execute("SELECT source, start, end FROM coverage ORDER BY source, start").fetchall()
+    merged: list[list] = []
+    for r in rows:
+        start, end = parse_utc(r["start"]), parse_utc(r["end"])
+        if merged and merged[-1][0] == r["source"] and start <= merged[-1][2]:
+            merged[-1][2] = max(merged[-1][2], end)
+        else:
+            merged.append([r["source"], start, end])
+    with conn:
+        conn.execute("DELETE FROM coverage")
+        conn.executemany(
+            "INSERT INTO coverage (source, start, end) VALUES (?, ?, ?)",
+            [
+                (source, format_utc(seg_s), format_utc(seg_e))
+                for source, start, end in merged
+                for seg_s, seg_e, _ in split_interval_by_logical_day(start, end, tz, boundary_hour)
+            ],
+        )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO stale_days (logical_day)
+            SELECT logical_day FROM v_events UNION SELECT logical_day FROM v_coverage
+            UNION SELECT logical_day FROM activities
+            """
+        )
 
 
 def get_watermark(conn: sqlite3.Connection, source: str) -> datetime | None:

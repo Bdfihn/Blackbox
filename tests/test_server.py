@@ -63,3 +63,37 @@ def test_dashboard_activity_edit_and_alias_reassignment(test_config):
         assert narrowed["subject_totals"] == []
         assert len(narrowed["activities"]) == len(dash2["activities"])
         assert narrowed["category_totals"] == dash2["category_totals"]
+
+
+def test_changing_the_day_start_regroups_coverage_and_persists_settings(test_config):
+    conn = connect_rw(test_config.db_path)
+    init_db(conn, test_config.tz, test_config.day_boundary_hour)
+    s = datetime(2026, 7, 1, 13, 0, tzinfo=UTC)
+    e = s + timedelta(hours=24)
+    replace_window(conn, "activitywatch", s, e, [], [(s, e)], test_config.tz, 4)
+    conn.close()
+
+    def hours_by_day():
+        c = connect_rw(test_config.db_path)
+        try:
+            return {
+                r[0]: round(r[1], 2)
+                for r in c.execute(
+                    "SELECT logical_day, SUM((julianday(end) - julianday(start)) * 24) FROM v_coverage GROUP BY logical_day"
+                )
+            }
+        finally:
+            c.close()
+
+    restarts = []
+    with TestClient(create_app(test_config, restart=lambda: restarts.append(1))) as client:
+        assert hours_by_day() == {"2026-07-01": 20.0, "2026-07-02": 4.0}
+        saved = client.put("/api/settings", json={"day_boundary_hour": 7, "models": {"title": "other:model"}})
+        assert saved.status_code == 200 and restarts == [1]
+        assert client.put("/api/settings", json={"day_boundary_hour": 30}).status_code == 400
+
+    with TestClient(create_app(test_config, restart=lambda: None)) as client:
+        settings = client.get("/api/settings").json()
+        assert settings["day_boundary_hour"] == 7
+        assert settings["models"]["title"] == "other:model"
+        assert hours_by_day() == {"2026-07-01": 23.0, "2026-07-02": 1.0}

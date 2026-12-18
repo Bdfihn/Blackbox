@@ -1,4 +1,4 @@
-import type { AskStreamEvent, DashboardResponse, HealthInfo, ActivityDetail, ActivityRow, SubjectDetail, SubjectSummary } from "./types";
+import type { AskStreamEvent, DashboardResponse, HealthInfo, ActivityDetail, ActivityRow, SettingsInfo, SubjectDetail, SubjectSummary } from "./types";
 
 export async function fetchHealth(): Promise<HealthInfo> {
   const res = await fetch("/api/health");
@@ -108,4 +108,19 @@ export async function fetchSubjects(): Promise<SubjectSummary[]> {
   const res = await fetch("/api/subjects");
   if (!res.ok) throw new Error("Failed to fetch subjects");
   return (await res.json()).subjects;
+}
+
+export async function fetchSettings(): Promise<SettingsInfo> {
+  const res = await fetch("/api/settings");
+  if (!res.ok) throw new Error("Failed to load settings");
+  return res.json();
+}
+
+export async function saveSettings(patch: { day_boundary_hour?: number; models?: Record<string, string> }): Promise<void> {
+  const res = await fetch("/api/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error((await res.json()).detail ?? "Failed to save settings");
 }

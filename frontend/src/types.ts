@@ -208,3 +208,21 @@ export interface SubjectDetail {
   identifiers: SubjectIdentifier[];
   activities: SubjectActivity[];
 }
+
+export interface SourceStatus {
+  name: string;
+  ok: boolean | null;
+  error: string | null;
+  last_run: string | null;
+  first_day: string | null;
+  last_day: string | null;
+  last_data: string | null;
+}
+
+export interface SettingsInfo {
+  day_boundary_hour: number;
+  models: Record<string, string>;
+  ollama_ok: boolean;
+  available_models: string[];
+  sources: SourceStatus[];
+}

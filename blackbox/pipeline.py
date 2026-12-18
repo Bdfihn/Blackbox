@@ -74,6 +74,7 @@ class Pipeline:
                 "last_run": datetime.now(UTC).isoformat(),
                 "ok": False,
                 "events": 0,
+                "error": str(result.error),
             }
             return []
         with self._write_lock:
@@ -95,6 +96,7 @@ class Pipeline:
             "last_run": datetime.now(UTC).isoformat(),
             "ok": not result.error,
             "events": len(result.events),
+            "error": str(result.error) if result.error else None,
         }
         return touched_days
 
