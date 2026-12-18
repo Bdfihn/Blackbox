@@ -160,7 +160,16 @@ class Pipeline:
                 touched.add(d)
 
         self.build_days(self._stale_days())
+        self.title_backlog()
         return sorted(touched)
+
+    def title_backlog(self) -> int:
+        with self._write_lock:
+            conn = connect_rw(self._cfg.db_path)
+            try:
+                return title_pending_activities(conn, self._llm)
+            finally:
+                conn.close()
 
     def _stale_days(self) -> list[str]:
         conn = connect_rw(self._cfg.db_path)
