@@ -61,6 +61,25 @@ def test_resolve_unseen_and_update_reflects_across_past_events(db_conn, test_con
     assert reassigned["category"] == "gaming"
 
 
+def test_a_site_joining_an_email_sender_takes_the_sites_category(db_conn):
+    db_conn.executemany(
+        "INSERT INTO events (source, kind, start, end, identifier, metadata) VALUES (?, ?, ?, ?, ?, '{}')",
+        [
+            ("iphone_social", "email", "2026-07-01T14:00:00Z", "2026-07-01T14:00:00Z", "Twitch"),
+            ("activitywatch", "window", "2026-07-01T15:00:00Z", "2026-07-01T17:00:00Z", "twitch.tv"),
+        ],
+    )
+    resolve_unseen_identifiers(db_conn)
+
+    class _TwitchLLM:
+        def classify_identifier(self, identifier, sources, sample_titles, existing_subjects):
+            return {"name": "twitch", "type": "site", "category": "media", "confidence": 0.9}
+
+    resolve_unseen_identifiers(db_conn, _TwitchLLM())
+    rows = db_conn.execute("SELECT DISTINCT subject, category FROM v_events").fetchall()
+    assert [tuple(r) for r in rows] == [("Twitch", "media")]
+
+
 def test_unresolved_executables_never_display_as_raw_file_names():
     assert display_name("SilverPalaceClient-Win64-Shipping.exe") == "Silver Palace Client"
     assert display_name("Stardew Valley.exe") == "Stardew Valley"

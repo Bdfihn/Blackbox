@@ -105,7 +105,16 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, on_batch=None
 
     existing_subjects = [
         dict(r)
-        for r in conn.execute("SELECT id, name, type, category FROM subjects ORDER BY name").fetchall()
+        for r in conn.execute(
+            """
+            SELECT s.id, s.name, s.type, s.category
+            FROM subjects s
+            LEFT JOIN aliases a ON a.subject_id = s.id
+            LEFT JOIN events e ON e.identifier = a.identifier
+            GROUP BY s.id
+            ORDER BY COALESCE(SUM(julianday(e.end) - julianday(e.start)), 0) DESC, s.name
+            """
+        ).fetchall()
     ]
     resolved = 0
 
@@ -149,6 +158,9 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, on_batch=None
             proposal["name"] = existing["name"]
         with conn:
             subject_id = ensure_subject(conn, proposal["name"], proposal["type"], proposal["category"])
+            if existing and existing["type"] == "contact" and proposal["type"] != "contact":
+                update_subject(conn, subject_id, etype=proposal["type"], category=proposal["category"])
+                existing.update(type=proposal["type"], category=proposal["category"])
             upsert_alias(
                 conn,
                 identifier,

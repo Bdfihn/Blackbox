@@ -69,7 +69,9 @@ class OllamaGateway:
         sample_titles: list[str],
         existing_subjects: list[dict],
     ) -> dict | None:
-        existing_names = sorted({e["name"] for e in existing_subjects})[:150]
+        existing_by_category: dict[str, list[str]] = {}
+        for e in [e for e in existing_subjects if e["type"] != "contact"][:150]:
+            existing_by_category.setdefault(e["category"], []).append(e["name"])
         prompt = (
             "Name the product, game, website, or app this activity identifier belongs to, as one clean subject.\n"
             "A subject is the thing itself, never a page, tab, profile, document, or section inside it: every "
@@ -77,15 +79,27 @@ class OllamaGateway:
             f"Identifier: {identifier}\n"
             f"Observed in sources: {', '.join(sources)}\n"
             f"Sample titles/metadata: {json.dumps(sample_titles[:8], ensure_ascii=False)}\n"
-            f"Existing subjects: {json.dumps(existing_names, ensure_ascii=False)}\n"
-            "If this identifier belongs to one of the existing subjects, return that name exactly.\n"
+            f"Existing subjects by category: {json.dumps(existing_by_category, ensure_ascii=False)}\n"
+            "If this identifier belongs to one of the existing subjects, return that name exactly. "
+            "Categorize new subjects the same way similar existing subjects are categorized.\n"
             "Return JSON with:\n"
             "- name: the clean display name, with no file extension, build suffix, or type in parentheses "
             "(e.g. 'VS Code' for Code.exe, 'Elden Ring' for eldenring.exe and its launcher, 'YouTube' for youtube.com). "
             "Browser tab identifiers come from the page title, so use the sample titles to work out which site they are.\n"
-            "- type: one of " + ", ".join(SUBJECT_TYPES) + ". A website or web app is 'site'.\n"
-            "- category: one of " + ", ".join(CATEGORIES) + ". Categorize a site by what it is used for "
-            "(video sites are media, email and chat are communication, game guides are gaming), not as browsing.\n"
+            "- type: one of " + ", ".join(SUBJECT_TYPES) + ". A website or web app is 'site'. "
+            "'contact' is only a person or group you message; a web page about a person belongs to its site.\n"
+            "- category, by what the subject is used for:\n"
+            "  coding: programming and developer tools (editors, terminals, shells, Git hosting, Docker, local dev servers)\n"
+            "  gaming: games, their launchers, mods, wikis, guides, stats sites, stores, and esports\n"
+            "  media: watching, listening, or reading for entertainment (video, streams, music, Reddit and other feeds, porn)\n"
+            "  communication: messaging, email, calls, and social networks for keeping in touch\n"
+            "  productivity: work, school, job hunting, finance and banking, government and personal admin, "
+            "documents, spreadsheets, AI assistants\n"
+            "  health: medical care, health records, fitness tracking, and workouts\n"
+            "  system: the operating system, drivers, hardware and PC utilities, installers, file dialogs\n"
+            "  browsing: every other website (search, reference, news, maps, shopping, travel and event booking, "
+            "classifieds, listings, local businesses)\n"
+            "  other: only when nothing above fits\n"
             "- confidence: 0.0 to 1.0"
         )
         try:
