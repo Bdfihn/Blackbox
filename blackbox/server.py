@@ -128,6 +128,7 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
         start: str | None = Query(default=None),
         end: str | None = Query(default=None),
         category: str | None = Query(default=None),
+        subject_category: str | None = Query(default=None),
     ):
         today = logical_day_for_dt(datetime.now(UTC), config.tz, config.day_boundary_hour)
         start_day = _valid_date(start) if start else (date.fromisoformat(today) - timedelta(days=6)).isoformat()
@@ -169,9 +170,10 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
 
             ev_clauses = ["logical_day >= ?", "logical_day <= ?", "(source = 'activitywatch' OR kind = 'workout')"]
             ev_params: list = [start_day, end_day]
-            if category:
-                ev_clauses.append("category = ?")
-                ev_params.append(category)
+            for cat in (category, subject_category):
+                if cat:
+                    ev_clauses.append("category = ?")
+                    ev_params.append(cat)
 
             subject_totals = [
                 dict(r)

@@ -10,9 +10,11 @@ export async function fetchDashboard(params: {
   start: string;
   end: string;
   category?: string;
+  subjectCategory?: string;
 }): Promise<DashboardResponse> {
   const qs = new URLSearchParams({ start: params.start, end: params.end });
   if (params.category) qs.set("category", params.category);
+  if (params.subjectCategory) qs.set("subject_category", params.subjectCategory);
   const res = await fetch(`/api/dashboard?${qs.toString()}`);
   if (!res.ok) throw new Error(`Dashboard request failed: ${res.status}`);
   return res.json();

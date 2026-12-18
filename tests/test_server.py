@@ -58,3 +58,8 @@ def test_dashboard_activity_edit_and_alias_reassignment(test_config):
         dash2 = client.get("/api/dashboard?start=2026-07-01&end=2026-07-01").json()
         assert dash2["subject_totals"][0]["subject"] == "Cursor"
         assert dash2["subject_totals"][0]["category"] == "productivity"
+
+        narrowed = client.get("/api/dashboard?start=2026-07-01&end=2026-07-01&subject_category=gaming").json()
+        assert narrowed["subject_totals"] == []
+        assert len(narrowed["activities"]) == len(dash2["activities"])
+        assert narrowed["category_totals"] == dash2["category_totals"]

@@ -15,6 +15,7 @@ export class DashboardView {
   private startDay: string;
   private endDay: string;
   private category = "";
+  private subjectCategory = "";
   private tooltipEl: HTMLElement;
   private lastData: DashboardResponse | null = null;
 
@@ -159,6 +160,7 @@ export class DashboardView {
       start: this.startDay,
       end: this.endDay,
       category: this.category || undefined,
+      subjectCategory: this.subjectCategory || undefined,
     });
     this.lastData = data;
     this.renderCharts();
@@ -205,9 +207,8 @@ export class DashboardView {
 
     const catEl = this.root.querySelector("#category-chart") as HTMLElement | null;
     if (catEl) {
-      renderCategoryChart(catEl, this.lastData.category_totals, this.category, (cat) => {
-        this.category = cat;
-        this.renderShell();
+      renderCategoryChart(catEl, this.lastData.category_totals, this.subjectCategory, (cat) => {
+        this.subjectCategory = cat;
         void this.load();
       });
     }
