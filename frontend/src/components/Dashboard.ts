@@ -20,6 +20,7 @@ export class DashboardView {
   private tooltipEl: HTMLElement;
   private lastData: DashboardResponse | null = null;
   private requestId = 0;
+  private growTimer = 0;
   private resizeObserver: ResizeObserver | null = null;
 
   constructor(root: HTMLElement, health: HealthInfo, tooltipEl: HTMLElement) {
@@ -182,20 +183,18 @@ export class DashboardView {
 
   async load(): Promise<void> {
     const id = ++this.requestId;
-    this.root.classList.add("is-loading");
-    try {
-      const data = await fetchDashboard({
-        start: this.startDay,
-        end: this.endDay,
-        category: this.category || undefined,
-        subjectCategory: this.subjectCategory || undefined,
-      });
-      if (id !== this.requestId) return;
-      this.lastData = data;
-      this.renderCharts();
-    } finally {
-      if (id === this.requestId) this.root.classList.remove("is-loading");
-    }
+    const data = await fetchDashboard({
+      start: this.startDay,
+      end: this.endDay,
+      category: this.category || undefined,
+      subjectCategory: this.subjectCategory || undefined,
+    });
+    if (id !== this.requestId) return;
+    this.lastData = data;
+    window.clearTimeout(this.growTimer);
+    this.root.classList.add("grow");
+    this.renderCharts();
+    this.growTimer = window.setTimeout(() => this.root.classList.remove("grow"), 700);
   }
 
   private renderCharts(): void {

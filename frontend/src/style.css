@@ -1240,27 +1240,16 @@ select {
   animation-delay: 0.15s;
 }
 
-.plot-wrap > svg,
-.plot-wrap > figure,
-#sleep-panel > * {
-  animation: fade-in 0.35s ease-out;
+.grow g[aria-label="bar"] rect {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: grow-x 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-@keyframes fade-in {
+@keyframes grow-x {
   from {
-    opacity: 0;
+    transform: scaleX(0);
   }
-}
-
-.container .plot-wrap,
-.container #sleep-panel {
-  transition: opacity 0.2s ease, filter 0.2s ease;
-}
-
-.is-loading .plot-wrap,
-.is-loading #sleep-panel {
-  opacity: 0.45;
-  filter: saturate(0.6);
 }
 
 @media (prefers-reduced-motion: reduce) {
