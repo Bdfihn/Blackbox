@@ -118,13 +118,63 @@ function hypnogram(segments: Segment[], width: number): Element {
   });
 }
 
-function nightRows(segments: Segment[], nights: string[], width: number): Element {
+function clockHours(local: string): number {
+  const [hh, mm] = local.slice(11, 16).split(":").map(Number);
+  return hh + mm / 60;
+}
+
+function clockLabel(hours: number): string {
+  const mins = Math.round((((hours % 24) + 24) % 24) * 60) % 1440;
+  return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
+}
+
+function averageBedAndWake(rows: SleepStageRow[]): { bed: number; wake: number } | null {
+  const sessions: Array<{ start: string; end: string; secs: number; night: string }> = [];
+  for (const r of rows) {
+    if (r.stage === "awake") continue;
+    const last = sessions[sessions.length - 1];
+    if (last && Date.parse(r.start_local) - Date.parse(last.end) <= 3 * 3600_000) {
+      if (r.end_local > last.end) last.end = r.end_local;
+      last.secs += r.duration_secs;
+    } else {
+      sessions.push({ start: r.start_local, end: r.end_local, secs: r.duration_secs, night: r.logical_day });
+    }
+  }
+  const first = sessions[0];
+  if (first && first.start.slice(0, 10) === first.night && clockHours(first.start) < 12) sessions.shift();
+  const main = sessions.filter((s) => s.secs >= 3 * 3600);
+  if (main.length < 2) return null;
+  const median = (vals: number[]) => {
+    const sorted = [...vals].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  };
+  return {
+    bed: median(main.map((s) => clockHours(s.start)).map((h) => (h < 12 ? h + 24 : h))),
+    wake: median(main.map((s) => clockHours(s.end)).map((h) => (h >= 18 ? h - 24 : h))),
+  };
+}
+
+function nightRows(segments: Segment[], nights: string[], width: number, rows: SleepStageRow[]): Element {
+  const avg = averageBedAndWake(rows);
+  const lines = avg
+    ? [
+        { x: avg.bed - 12, label: `bed ${clockLabel(avg.bed)}` },
+        { x: avg.wake + 12, label: `wake ${clockLabel(avg.wake)}` },
+      ]
+    : [];
+  const [lo, hi] = xDomain(segments);
+  const domain: [number, number] = [
+    Math.min(lo, ...lines.map((l) => Math.floor(l.x))),
+    Math.max(hi, ...lines.map((l) => Math.ceil(l.x))),
+  ];
   return Plot.plot({
     width,
-    height: Math.max(120, nights.length * 26 + 40),
+    height: Math.max(120, nights.length * 26 + 56),
     marginLeft: 84,
+    marginTop: 22,
     marginBottom: 30,
-    x: { domain: xDomain(segments), tickFormat: clockTick, ticks: 10, label: null, grid: true },
+    x: { domain, tickFormat: clockTick, ticks: 10, label: null, grid: true },
     y: { domain: nights, label: null, tickSize: 0, padding: 0.3, tickFormat: formatDayLabel },
     marks: [
       Plot.barX(segments, {
@@ -134,6 +184,8 @@ function nightRows(segments: Segment[], nights: string[], width: number): Elemen
         fill: (d: Segment) => STAGE_COLORS[d.stage],
         title: stageTip,
       }),
+      Plot.ruleX(lines, { x: "x", stroke: "#cbd5e1", strokeWidth: 1, strokeDasharray: "3,3", strokeOpacity: 0.7 }),
+      Plot.text(lines, { x: "x", frameAnchor: "top", dy: -14, text: "label", fill: "#8b92a1", fontSize: 11 }),
     ],
   });
 }
@@ -190,7 +242,7 @@ export function renderSleepPanel(container: HTMLElement, days: DayRow[], stages:
   body.className = "sleep-body";
   const wrap = document.createElement("div");
   wrap.className = "plot-wrap";
-  wrap.appendChild(nights.length === 1 ? hypnogram(segments, width - 240) : nightRows(segments, nights, width - 240));
+  wrap.appendChild(nights.length === 1 ? hypnogram(segments, width - 240) : nightRows(segments, nights, width - 240, stages));
   body.appendChild(wrap);
   body.appendChild(stageLegend(segments, nights.length));
   container.appendChild(body);
