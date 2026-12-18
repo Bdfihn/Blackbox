@@ -1,6 +1,7 @@
 import * as Plot from "@observablehq/plot";
 import {
   CATEGORY_COLORS,
+  formatDayLabel,
   formatDuration,
   formatOffsetTick,
   listDaysBetween,
@@ -139,6 +140,7 @@ export function renderTimelinePlot(
     y: {
       domain: days,
       label: null,
+      tickFormat: formatDayLabel,
       padding: 0.22,
     },
     color: {

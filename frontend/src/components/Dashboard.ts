@@ -1,9 +1,10 @@
 import { fetchDashboard } from "../api";
-import { addDays, CATEGORY_COLORS } from "../format";
+import { addDays, CATEGORY_COLORS, formatRangeLabel } from "../format";
 import type { DashboardResponse, HealthInfo } from "../types";
 import { renderCategoryChart, renderSubjectChart } from "./BreakdownCharts";
 import { openActivityDrawer, openSubjectDrawer } from "./ActivityDrawer";
 import { renderSleepPanel } from "./SleepPanel";
+import { CHEVRON_LEFT, CHEVRON_RIGHT, openRangePicker } from "./RangePicker";
 import { renderTimelinePlot } from "./TimelinePlot";
 
 type Preset = "day" | "week" | "month" | "custom";
@@ -52,8 +53,12 @@ export class DashboardView {
   private stepRange(direction: -1 | 1): void {
     const span =
       this.preset === "day" ? 1 : this.preset === "week" ? 7 : this.preset === "month" ? 30 : 7;
-    this.startDay = addDays(this.startDay, direction * span);
-    this.endDay = addDays(this.endDay, direction * span);
+    this.setRange(addDays(this.startDay, direction * span), addDays(this.endDay, direction * span));
+  }
+
+  private setRange(start: string, end: string): void {
+    this.startDay = start;
+    this.endDay = end;
     this.renderShell();
     void this.load();
   }
@@ -68,11 +73,11 @@ export class DashboardView {
           <button data-preset="custom" class="${this.preset === "custom" ? "active" : ""}">Custom</button>
         </div>
 
-        <button class="btn" id="step-prev">&lt;</button>
-        <input type="date" id="date-start" value="${this.startDay}">
-        <span style="color:#8b92a1">to</span>
-        <input type="date" id="date-end" value="${this.endDay}">
-        <button class="btn" id="step-next">&gt;</button>
+        <div class="range-nav">
+          <button class="icon-btn" id="step-prev" aria-label="Earlier">${CHEVRON_LEFT}</button>
+          <button class="range-label" id="range-label">${formatRangeLabel(this.startDay, this.endDay, Number(this.health.today.slice(0, 4)))}</button>
+          <button class="icon-btn" id="step-next" aria-label="Later" ${this.endDay >= this.health.today ? "disabled" : ""}>${CHEVRON_RIGHT}</button>
+        </div>
 
         <select id="filter-category">
           <option value="">All categories</option>
@@ -81,12 +86,6 @@ export class DashboardView {
             .map((c) => `<option value="${c}" ${this.category === c ? "selected" : ""}>${c}</option>`)
             .join("")}
         </select>
-
-        ${
-          this.category
-            ? `<button class="btn" id="clear-filters">Clear filters</button>`
-            : ""
-        }
       </div>
 
       <div class="card">
@@ -131,26 +130,19 @@ export class DashboardView {
     this.root.querySelector("#step-prev")?.addEventListener("click", () => this.stepRange(-1));
     this.root.querySelector("#step-next")?.addEventListener("click", () => this.stepRange(1));
 
-    const startInput = this.root.querySelector("#date-start") as HTMLInputElement;
-    const endInput = this.root.querySelector("#date-end") as HTMLInputElement;
-    const onDateChange = () => {
-      this.preset = "custom";
-      this.startDay = startInput.value;
-      this.endDay = endInput.value;
-      this.renderShell();
-      void this.load();
-    };
-    startInput.addEventListener("change", onDateChange);
-    endInput.addEventListener("change", onDateChange);
+    const label = this.root.querySelector("#range-label") as HTMLElement;
+    label.addEventListener("click", () =>
+      openRangePicker(label, {
+        mode: this.preset,
+        start: this.startDay,
+        end: this.endDay,
+        today: this.health.today,
+        onPick: (start, end) => this.setRange(start, end),
+      })
+    );
 
     this.root.querySelector("#filter-category")?.addEventListener("change", (ev) => {
       this.category = (ev.target as HTMLSelectElement).value;
-      void this.load();
-    });
-
-    this.root.querySelector("#clear-filters")?.addEventListener("click", () => {
-      this.category = "";
-      this.renderShell();
       void this.load();
     });
   }

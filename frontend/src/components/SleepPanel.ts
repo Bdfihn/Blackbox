@@ -1,5 +1,5 @@
 import * as Plot from "@observablehq/plot";
-import { formatDuration } from "../format";
+import { formatDayLabel, formatDuration } from "../format";
 import type { DayRow, SleepStageRow } from "../types";
 
 const STAGES = ["Awake", "REM", "Core", "Deep"] as const;
@@ -125,7 +125,7 @@ function nightRows(segments: Segment[], nights: string[], width: number): Elemen
     marginLeft: 84,
     marginBottom: 30,
     x: { domain: xDomain(segments), tickFormat: clockTick, ticks: 10, label: null, grid: true },
-    y: { domain: nights, label: null, tickSize: 0, padding: 0.3 },
+    y: { domain: nights, label: null, tickSize: 0, padding: 0.3, tickFormat: formatDayLabel },
     marks: [
       Plot.barX(segments, {
         x1: "x1",

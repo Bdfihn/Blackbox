@@ -91,3 +91,26 @@ export function escapeHtml(raw: string): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function parts(isoDate: string): { y: number; m: number; d: number; wd: number } {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return { y, m, d, wd: new Date(Date.UTC(y, m - 1, d)).getUTCDay() };
+}
+
+export function formatDayLabel(isoDate: string): string {
+  const { m, d, wd } = parts(isoDate);
+  return `${WEEKDAYS[wd]}, ${MONTHS[m - 1]} ${d}`;
+}
+
+export function formatRangeLabel(start: string, end: string, currentYear: number): string {
+  const a = parts(start);
+  const b = parts(end);
+  const year = (y: number) => (y === currentYear ? "" : `, ${y}`);
+  if (start === end) return `${formatDayLabel(start)}${year(a.y)}`;
+  if (a.y !== b.y) return `${MONTHS[a.m - 1]} ${a.d}, ${a.y} – ${MONTHS[b.m - 1]} ${b.d}, ${b.y}`;
+  if (a.m === b.m) return `${MONTHS[a.m - 1]} ${a.d} – ${b.d}${year(b.y)}`;
+  return `${MONTHS[a.m - 1]} ${a.d} – ${MONTHS[b.m - 1]} ${b.d}${year(b.y)}`;
+}
