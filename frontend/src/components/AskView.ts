@@ -1,5 +1,5 @@
 import { fetchSuggestions, streamAskQuestion } from "../api";
-import { escapeHtml } from "../format";
+import { escapeHtml, renderMarkdown } from "../format";
 import { renderToolResultBlock } from "./AskChart";
 
 const EXAMPLES = [
@@ -68,15 +68,21 @@ export class AskView {
     const answerEl = this.root.querySelector("#ask-answer") as HTMLElement;
     btn.disabled = true;
     toolsEl.innerHTML = "";
-    answerEl.innerHTML = `<div class="empty-msg">Thinking...</div>`;
+    const setStatus = (label: string) => {
+      answerEl.innerHTML = `<div class="ask-status">${label}<span class="dots"><i></i><i></i><i></i></span></div>`;
+    };
+    setStatus("Thinking");
 
     let proseEl: HTMLElement | null = null;
     let textBuffer = "";
 
     try {
       for await (const ev of streamAskQuestion(question)) {
-        if (ev.type === "tool_result") {
+        if (ev.type === "tool_call") {
+          setStatus(ev.name === "search_text" ? "Searching your history" : "Querying your data");
+        } else if (ev.type === "tool_result") {
           renderToolResultBlock(toolsEl, ev);
+          setStatus("Thinking");
         } else if (ev.type === "token" && ev.text) {
           if (!proseEl) {
             answerEl.innerHTML = "";
@@ -85,13 +91,17 @@ export class AskView {
             answerEl.appendChild(proseEl);
           }
           textBuffer += ev.text;
-          proseEl.textContent = textBuffer;
+          proseEl.innerHTML = renderMarkdown(textBuffer);
+          const blocks = proseEl.querySelectorAll("p, li, h4");
+          blocks[blocks.length - 1]?.insertAdjacentHTML("beforeend", `<span class="caret"></span>`);
         } else if (ev.type === "error") {
           answerEl.innerHTML = `<div class="tool-card" style="color:#ef4444">${ev.error ?? "Error"}</div>`;
         }
       }
-      if (!proseEl && !toolsEl.children.length) {
-        answerEl.innerHTML = `<div class="empty-msg">No answer</div>`;
+      if (proseEl) {
+        proseEl.innerHTML = renderMarkdown(textBuffer);
+      } else if (answerEl.querySelector(".ask-status")) {
+        answerEl.innerHTML = toolsEl.children.length ? "" : `<div class="empty-msg">No answer</div>`;
       }
     } catch (err) {
       answerEl.innerHTML = `<div class="tool-card" style="color:#ef4444">${String(err)}</div>`;

@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from .activities import get_activity_detail
 from .ask import DailySuggestions, stream_ask
 from .config import MODEL_ROLES, AppConfig, load_config, with_overrides
-from .db import connect_ro, connect_rw, init_db, read_settings, regroup_days, write_settings
+from .db import connect_ro, connect_rw, days_select, init_db, read_settings, regroup_days, write_settings
 from .llm import OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
 from .subjects import list_subjects, reassign_alias, subject_detail, update_subject
@@ -151,13 +151,19 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
         if start_day > end_day:
             start_day, end_day = end_day, start_day
 
+        window = {
+            "start": start_day,
+            "end": end_day,
+            "lo": (date.fromisoformat(start_day) - timedelta(days=1)).isoformat(),
+            "hi": (date.fromisoformat(end_day) + timedelta(days=2)).isoformat(),
+        }
         conn = connect_ro(config.db_path)
         try:
             days = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT * FROM v_days WHERE logical_day >= ? AND logical_day <= ? ORDER BY logical_day ASC",
-                    (start_day, end_day),
+                    f"SELECT * FROM ({days_select(ranged=True)}) ORDER BY logical_day ASC",
+                    window,
                 ).fetchall()
             ]
 
@@ -183,8 +189,14 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
                 ).fetchall()
             ]
 
-            ev_clauses = ["logical_day >= ?", "logical_day <= ?", "(source = 'activitywatch' OR kind = 'workout')"]
-            ev_params: list = [start_day, end_day]
+            ev_clauses = [
+                "start >= ?",
+                "start < ?",
+                "logical_day >= ?",
+                "logical_day <= ?",
+                "(source = 'activitywatch' OR kind = 'workout')",
+            ]
+            ev_params: list = [window["lo"], window["hi"], start_day, end_day]
             for cat in (category, subject_category):
                 if cat:
                     ev_clauses.append("category = ?")
@@ -213,11 +225,12 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
                     """
                     SELECT category, ROUND(SUM(duration_secs), 1) AS total_secs
                     FROM v_events
-                    WHERE logical_day >= ? AND logical_day <= ? AND (source = 'activitywatch' OR kind = 'workout')
+                    WHERE start >= ? AND start < ? AND logical_day >= ? AND logical_day <= ?
+                      AND (source = 'activitywatch' OR kind = 'workout')
                     GROUP BY category
                     ORDER BY total_secs DESC
                     """,
-                    (start_day, end_day),
+                    (window["lo"], window["hi"], start_day, end_day),
                 ).fetchall()
             ]
 

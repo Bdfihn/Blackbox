@@ -303,15 +303,27 @@ def search_text_tool(db_path: Path, query: str, limit: int = 15) -> dict:
         conn.close()
 
 
+def _duration(secs: float) -> str:
+    hours, mins = divmod(round(secs / 60), 60)
+    if hours:
+        return f"{hours}h {mins}m" if mins else f"{hours}h"
+    return f"{mins}m" if mins or not secs else "under 1m"
+
+
 def _compact_tool_payload_for_llm(tool_name: str, result: dict) -> str:
     if not result.get("ok"):
         return json.dumps(result, ensure_ascii=False)
     if tool_name == "run_sql":
+        secs_cols = [i for i, c in enumerate(result["columns"]) if re.search(r"secs|seconds", c, re.IGNORECASE)]
+        rows = [
+            [_duration(v) if i in secs_cols and _is_number(v) else v for i, v in enumerate(row)]
+            for row in result["rows"][:40]
+        ]
         trimmed = {
             "ok": True,
-            "columns": result["columns"],
+            "columns": [f"{c} (duration)" if i in secs_cols else c for i, c in enumerate(result["columns"])],
             "row_count": result["row_count"],
-            "rows": result["rows"][:40],
+            "rows": rows,
             "truncated_for_llm": result["row_count"] > 40,
         }
         return json.dumps(trimmed, ensure_ascii=False)
@@ -338,7 +350,8 @@ def _system_prompt(cfg: AppConfig) -> str:
         "For correlation questions (e.g. gaming vs sleep), use correlate(series_a_sql, series_b_sql, lag). "
         "Note that sleep_secs in v_days already represents that night's sleep (starting on logical_day), so lag=0 tests same-night sleep and lag=1 tests next-night sleep. "
         "Always report n, effect size (r), p-value, and state honestly when there is no reliable relationship.\n"
-        "Keep your answer concise, factual, and mindful of partial coverage (covered_hours < 24 or NULL values).\n\n"
+        "Keep your answer concise, factual, and mindful of partial coverage (covered_hours < 24 or NULL values).\n"
+        "Write durations as hours and minutes (e.g. 2h 10m), never as seconds, and dates like Dec 14.\n\n"
         + SCHEMA_DOC
     )
 

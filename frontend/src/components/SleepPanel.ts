@@ -123,11 +123,6 @@ function clockHours(local: string): number {
   return hh + mm / 60;
 }
 
-function clockLabel(hours: number): string {
-  const mins = Math.round((((hours % 24) + 24) % 24) * 60) % 1440;
-  return `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
-}
-
 function averageBedAndWake(rows: SleepStageRow[]): { bed: number; wake: number } | null {
   const sessions: Array<{ start: string; end: string; secs: number; night: string }> = [];
   for (const r of rows) {
@@ -157,12 +152,7 @@ function averageBedAndWake(rows: SleepStageRow[]): { bed: number; wake: number }
 
 function nightRows(segments: Segment[], nights: string[], width: number, rows: SleepStageRow[]): Element {
   const avg = averageBedAndWake(rows);
-  const lines = avg
-    ? [
-        { x: avg.bed - 12, label: `bed ${clockLabel(avg.bed)}` },
-        { x: avg.wake + 12, label: `wake ${clockLabel(avg.wake)}` },
-      ]
-    : [];
+  const lines = avg ? [{ x: avg.bed - 12 }, { x: avg.wake + 12 }] : [];
   const [lo, hi] = xDomain(segments);
   const domain: [number, number] = [
     Math.min(lo, ...lines.map((l) => Math.floor(l.x))),
@@ -170,9 +160,8 @@ function nightRows(segments: Segment[], nights: string[], width: number, rows: S
   ];
   return Plot.plot({
     width,
-    height: Math.max(120, nights.length * 26 + 56),
+    height: Math.max(120, nights.length * 26 + 40),
     marginLeft: 84,
-    marginTop: 22,
     marginBottom: 30,
     x: { domain, tickFormat: clockTick, ticks: 10, label: null, grid: true },
     y: { domain: nights, label: null, tickSize: 0, padding: 0.3, tickFormat: formatDayLabel },
@@ -185,7 +174,6 @@ function nightRows(segments: Segment[], nights: string[], width: number, rows: S
         title: stageTip,
       }),
       Plot.ruleX(lines, { x: "x", stroke: "#cbd5e1", strokeWidth: 1, strokeDasharray: "3,3", strokeOpacity: 0.7 }),
-      Plot.text(lines, { x: "x", frameAnchor: "top", dy: -14, text: "label", fill: "#8b92a1", fontSize: 11 }),
     ],
   });
 }

@@ -10,6 +10,10 @@
   --ok: #22c55e;
 }
 
+[class^="plot-"] {
+  --plot-background: var(--surface-2);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -373,6 +377,73 @@ select {
   border-radius: 9px;
   padding: 12px 14px;
   margin-bottom: 12px;
+  animation: rise 0.25s ease-out;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.ask-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 14px 2px;
+}
+
+.dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: dot-pulse 1.2s ease-in-out infinite;
+}
+
+.dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes dot-pulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--muted);
+  animation: blink 1s steps(2, start) infinite;
+}
+
+@keyframes blink {
+  to {
+    visibility: hidden;
+  }
 }
 
 .tool-card pre {
@@ -393,7 +464,48 @@ select {
   padding: 16px 18px;
   line-height: 1.6;
   font-size: 14px;
-  white-space: pre-wrap;
+  animation: rise 0.25s ease-out;
+}
+
+.answer-prose > :first-child {
+  margin-top: 0;
+}
+
+.answer-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.answer-prose p,
+.answer-prose ul,
+.answer-prose ol {
+  margin: 0 0 10px;
+}
+
+.answer-prose ul,
+.answer-prose ol {
+  padding-left: 22px;
+}
+
+.answer-prose li + li {
+  margin-top: 4px;
+}
+
+.answer-prose h4 {
+  margin: 14px 0 6px;
+  font-size: 14px;
+}
+
+.answer-prose strong {
+  color: #fff;
+  font-weight: 600;
+}
+
+.answer-prose code {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 12.5px;
 }
 
 .data-table {

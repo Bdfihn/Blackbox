@@ -71,6 +71,24 @@ def test_run_sql_correlate_and_fts(db_conn, test_config):
     assert fts["row_count"] >= 1
 
 
+def test_llm_sees_seconds_as_readable_durations():
+    from blackbox.ask import _compact_tool_payload_for_llm
+
+    payload = _compact_tool_payload_for_llm(
+        "run_sql",
+        {
+            "ok": True,
+            "columns": ["logical_day", "SUM(duration_secs)", "commits"],
+            "rows": [["2026-12-14", 7779.0, 3], ["2026-11-25", 1928, 0], ["2026-12-18", 20, 1], ["2026-12-13", 0, 0]],
+            "row_count": 4,
+        },
+    )
+    assert '"SUM(duration_secs) (duration)"' in payload
+    assert '["2026-12-14", "2h 10m", 3]' in payload
+    assert '["2026-11-25", "32m", 0]' in payload
+    assert '"under 1m"' in payload and '"0m"' in payload
+
+
 def test_infer_chart_hbar():
     chart = infer_chart(["subject", "hours"], [["VS Code", 10.5], ["Elden Ring", 4.0]])
     assert chart == {"type": "hbar", "x": "hours", "y": "subject"}

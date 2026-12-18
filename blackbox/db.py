@@ -168,12 +168,26 @@ LEFT JOIN tz_transitions t ON c.start >= t.utc_start AND c.start < t.utc_end
 LEFT JOIN tz_transitions t_end ON c.end >= t_end.utc_start AND c.end < t_end.utc_end;
 
 CREATE VIEW v_days AS
+{days_select()};
+"""
+
+
+def days_select(ranged: bool = False) -> str:
+    in_range = "logical_day BETWEEN :start AND :end"
+    if ranged:
+        coverage = f"(SELECT * FROM v_coverage WHERE {in_range})"
+        events = f"(SELECT * FROM v_events WHERE start >= :lo AND start < :hi AND {in_range})"
+        activities = f"(SELECT * FROM activities WHERE {in_range})"
+        sleep = f"(SELECT * FROM v_activities WHERE {in_range})"
+    else:
+        coverage, events, activities, sleep = "v_coverage", "v_events", "activities", "v_activities"
+    return f"""
 WITH all_days AS (
-    SELECT logical_day FROM v_coverage
+    SELECT logical_day FROM {coverage}
     UNION
-    SELECT logical_day FROM v_events
+    SELECT logical_day FROM {events}
     UNION
-    SELECT logical_day FROM activities
+    SELECT logical_day FROM {activities}
 ),
 cov AS (
     SELECT
@@ -184,7 +198,7 @@ cov AS (
         SUM(CASE WHEN source = 'agy' THEN covered_hours ELSE 0 END) AS agy_covered_hours,
         SUM(CASE WHEN source = 'iphone_health' THEN covered_hours ELSE 0 END) AS iphone_health_covered_hours,
         SUM(CASE WHEN source = 'iphone_social' THEN covered_hours ELSE 0 END) AS iphone_social_covered_hours
-    FROM v_coverage
+    FROM {coverage}
     GROUP BY logical_day
 ),
 sleep_seg AS (
@@ -196,7 +210,7 @@ sleep_seg AS (
         SUM(COALESCE(CAST(json_extract(s.details, '$.deep_secs') AS REAL), 0)) AS sleep_deep_secs,
         SUM(COALESCE(CAST(json_extract(s.details, '$.rem_secs') AS REAL), 0)) AS sleep_rem_secs,
         SUM(COALESCE(CAST(json_extract(s.details, '$.core_secs') AS REAL), 0)) AS sleep_core_secs
-    FROM v_activities s
+    FROM {sleep} s
     WHERE s.category = 'sleep'
     GROUP BY s.logical_day
 ),
@@ -227,7 +241,7 @@ ev AS (
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'sleep' AND json_extract(metadata, '$.stage') = 'deep' THEN duration_secs ELSE 0 END) AS raw_deep_secs,
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'sleep' AND json_extract(metadata, '$.stage') = 'rem' THEN duration_secs ELSE 0 END) AS raw_rem_secs,
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'sleep' AND json_extract(metadata, '$.stage') = 'core' THEN duration_secs ELSE 0 END) AS raw_core_secs
-    FROM v_events
+    FROM {events}
     GROUP BY logical_day
 )
 SELECT
@@ -267,7 +281,7 @@ SELECT
 FROM all_days d
 LEFT JOIN cov ON cov.logical_day = d.logical_day
 LEFT JOIN sleep_seg ss ON ss.logical_day = d.logical_day
-LEFT JOIN ev ON ev.logical_day = d.logical_day;
+LEFT JOIN ev ON ev.logical_day = d.logical_day
 """
 
 

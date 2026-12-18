@@ -1,6 +1,16 @@
 import * as Plot from "@observablehq/plot";
-import { escapeHtml } from "../format";
+import { escapeHtml, formatDuration } from "../format";
 import type { AskStreamEvent } from "../types";
+
+const isSeconds = (label: string) => /secs|seconds/i.test(label);
+const isIsoDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const axisLabel = (col: string) => (isSeconds(col) ? "hours" : col);
+
+function formatCell(col: string, cell: unknown): string {
+  if (cell == null) return "—";
+  if (isSeconds(col) && typeof cell === "number") return formatDuration(cell);
+  return String(cell);
+}
 
 export function renderToolResultBlock(container: HTMLElement, event: AskStreamEvent): void {
   const res = event.result;
@@ -42,18 +52,20 @@ export function renderToolResultBlock(container: HTMLElement, event: AskStreamEv
     if (res.points.length >= 2) {
       const plotWrap = document.createElement("div");
       plotWrap.className = "plot-wrap";
+      const scaleA = isSeconds(res.series_a_sql ?? "") ? 3600 : 1;
+      const scaleB = isSeconds(res.series_b_sql ?? "") ? 3600 : 1;
+      const points = res.points.map((p) => ({ day: p.day, a: p.a / scaleA, b: p.b / scaleB }));
+      const label = (text: string | undefined, fallback: string, scale: number) =>
+        `${text ?? fallback}${scale === 3600 ? " (hours)" : ""}`;
+      const show = (v: number, scale: number) => (scale === 3600 ? formatDuration(v * 3600) : String(Math.round(v * 100) / 100));
       const slope = res.stats.slope;
       const intercept = res.stats.intercept;
       const trendMarks =
         slope != null && intercept != null
           ? (() => {
               const xs = res.points.map((p) => p.a);
-              const minX = Math.min(...xs);
-              const maxX = Math.max(...xs);
-              const linePts = [
-                { a: minX, b: slope * minX + intercept },
-                { a: maxX, b: slope * maxX + intercept },
-              ];
+              const ends = [Math.min(...xs), Math.max(...xs)];
+              const linePts = ends.map((x) => ({ a: x / scaleA, b: (slope * x + intercept) / scaleB }));
               return [Plot.line(linePts, { x: "a", y: "b", stroke: "#f97316", strokeDasharray: "4,4" })];
             })()
           : [];
@@ -62,16 +74,16 @@ export function renderToolResultBlock(container: HTMLElement, event: AskStreamEv
         height: 260,
         marginLeft: 56,
         marginBottom: 38,
-        x: { label: res.chart?.x_label ?? "Series A", grid: true },
-        y: { label: res.chart?.y_label ?? "Series B", grid: true },
+        x: { label: label(res.chart?.x_label, "Series A", scaleA), grid: true },
+        y: { label: label(res.chart?.y_label, "Series B", scaleB), grid: true },
         marks: [
-          Plot.dot(res.points, {
+          Plot.dot(points, {
             x: "a",
             y: "b",
             fill: "#3b82f6",
             r: 4,
             tip: true,
-            title: (d) => `${d.day}: (${d.a}, ${d.b})`,
+            title: (d) => `${d.day}\n${show(d.a, scaleA)} · ${show(d.b, scaleB)}`,
           }),
           ...trendMarks,
         ],
@@ -92,91 +104,87 @@ export function renderToolResultBlock(container: HTMLElement, event: AskStreamEv
   }
 
   if (event.name === "run_sql" && res.columns && res.rows) {
-    if (res.chart && res.rows.length >= 2) {
-      const plotWrap = document.createElement("div");
-      plotWrap.className = "plot-wrap";
-      const cols = res.columns;
+    const cols = res.columns;
+    const spec = res.chart;
+    let charted = false;
+    if (spec && spec.x && spec.y && res.rows.length >= 2) {
+      const { x, y } = spec;
+      const dated = spec.type !== "hbar" && res.rows.every((r) => isIsoDate(r[cols.indexOf(x)]));
       const objects = res.rows.map((r) => {
         const obj: Record<string, unknown> = {};
         cols.forEach((c, i) => {
-          obj[c] = r[i];
+          const v = r[i];
+          obj[c] = isSeconds(c) && typeof v === "number" ? v / 3600 : dated && typeof v === "string" && isIsoDate(v) ? new Date(v) : v;
         });
         return obj;
       });
       const width = Math.max(420, container.clientWidth ? container.clientWidth - 40 : 720);
       let plot: SVGSVGElement | HTMLElement;
-      if (res.chart.type === "hbar" && res.chart.x && res.chart.y) {
+      if (spec.type === "hbar") {
+        const top = objects.slice(0, 20);
         plot = Plot.plot({
           width,
-          height: Math.max(140, objects.slice(0, 20).length * 26 + 34),
+          height: Math.max(140, top.length * 26 + 34),
           marginLeft: 140,
           marginBottom: 32,
-          x: { label: res.chart.x, grid: true },
-          y: { label: null, domain: objects.slice(0, 20).map((o) => String(o[res.chart!.y!] ?? "")) },
-          marks: [
-            Plot.barX(objects.slice(0, 20), {
-              x: res.chart.x,
-              y: res.chart.y,
-              fill: "#3b82f6",
-              tip: true,
-              rx: 3,
-            }),
-          ],
+          x: { label: axisLabel(x), grid: true },
+          y: { label: null, domain: top.map((o) => String(o[y] ?? "")) },
+          marks: [Plot.barX(top, { x, y, fill: "#3b82f6", tip: true, rx: 3 })],
         });
-      } else if (res.chart.type === "line" && res.chart.x && res.chart.y) {
+      } else if (dated) {
         plot = Plot.plot({
           width,
           height: 240,
           marginLeft: 56,
-          marginBottom: 36,
-          x: { label: res.chart.x, tickRotate: -25 },
-          y: { label: res.chart.y, grid: true },
-          marks: [
-            Plot.lineY(objects, { x: res.chart.x, y: res.chart.y, stroke: "#3b82f6", strokeWidth: 2 }),
-            Plot.dot(objects, { x: res.chart.x, y: res.chart.y, fill: "#3b82f6", tip: true }),
-          ],
-        });
-      } else if (res.chart.x && res.chart.y) {
-        plot = Plot.plot({
-          width,
-          height: 240,
-          marginLeft: 56,
-          marginBottom: 36,
-          x: { label: res.chart.x, tickRotate: -20 },
-          y: { label: res.chart.y, grid: true },
-          marks: [
-            Plot.barY(objects, { x: res.chart.x, y: res.chart.y, fill: "#3b82f6", tip: true, rx: 3 }),
-          ],
+          marginBottom: 30,
+          x: { type: "utc", label: null },
+          y: { label: axisLabel(y), grid: true },
+          marks:
+            spec.type === "line"
+              ? [
+                  Plot.lineY(objects, { x, y, stroke: "#3b82f6", strokeWidth: 2 }),
+                  Plot.dot(objects, { x, y, fill: "#3b82f6", r: 2.5, tip: true }),
+                ]
+              : [Plot.rectY(objects, { x, y, interval: "day", fill: "#3b82f6", inset: 2, tip: true })],
         });
       } else {
-        plot = document.createElement("div");
+        plot = Plot.plot({
+          width,
+          height: 240,
+          marginLeft: 56,
+          marginBottom: 36,
+          x: { type: "band", label: null },
+          y: { label: axisLabel(y), grid: true },
+          marks: [Plot.barY(objects, { x, y, fill: "#3b82f6", tip: true, rx: 3 })],
+        });
       }
+      const plotWrap = document.createElement("div");
+      plotWrap.className = "plot-wrap";
       plotWrap.appendChild(plot);
       card.appendChild(plotWrap);
+      charted = true;
     }
 
+    const table = document.createElement("table");
+    table.className = "data-table";
     if (res.rows.length > 0) {
-      const table = document.createElement("table");
-      table.className = "data-table";
       table.innerHTML = `
-        <thead><tr>${res.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr></thead>
+        <thead><tr>${cols.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr></thead>
         <tbody>
           ${res.rows
-            .slice(0, 15)
-            .map(
-              (row) =>
-                `<tr>${row.map((cell) => `<td>${escapeHtml(cell == null ? "—" : String(cell))}</td>`).join("")}</tr>`
-            )
+            .slice(0, charted ? 100 : 15)
+            .map((row) => `<tr>${row.map((cell, i) => `<td>${escapeHtml(formatCell(cols[i], cell))}</td>`).join("")}</tr>`)
             .join("")}
         </tbody>
       `;
-      card.appendChild(table);
+      if (!charted) card.appendChild(table);
     }
 
     if (res.sql) {
       const details = document.createElement("details");
       details.style.marginTop = "8px";
-      details.innerHTML = `<summary style="font-size:11px;color:#8b92a1;cursor:pointer">SQL (${res.row_count ?? 0} rows)</summary>`;
+      details.innerHTML = `<summary style="font-size:11px;color:#8b92a1;cursor:pointer">${charted ? "Data and SQL" : "SQL"} (${res.row_count ?? 0} rows)</summary>`;
+      if (charted && res.rows.length > 0) details.appendChild(table);
       const pre = document.createElement("pre");
       pre.textContent = res.sql;
       details.appendChild(pre);

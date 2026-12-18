@@ -83,6 +83,60 @@ export function listDaysBetween(start: string, end: string): string[] {
   return out;
 }
 
+function inlineMarkdown(text: string): string {
+  return escapeHtml(text)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+}
+
+export function renderMarkdown(text: string): string {
+  const out: string[] = [];
+  const lists: Array<{ kind: "ul" | "ol"; indent: number }> = [];
+  let para: string[] = [];
+  const flushPara = () => {
+    if (para.length) out.push(`<p>${para.map(inlineMarkdown).join("<br>")}</p>`);
+    para = [];
+  };
+  const closeList = () => {
+    while (lists.length) out.push(`</li></${lists.pop()!.kind}>`);
+  };
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    const indent = raw.length - raw.trimStart().length;
+    const item = line.match(/^(?:([*+-])|\d+[.)])\s+(.*)$/);
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    if (item) {
+      flushPara();
+      const kind = item[1] ? "ul" : "ol";
+      while (lists.length && lists[lists.length - 1].indent > indent) out.push(`</li></${lists.pop()!.kind}>`);
+      const top = lists[lists.length - 1];
+      if (top && top.indent === indent && top.kind !== kind) out.push(`</li></${lists.pop()!.kind}>`);
+      const current = lists[lists.length - 1];
+      if (current && current.indent === indent) {
+        out.push("</li>");
+      } else {
+        out.push(`<${kind}>`);
+        lists.push({ kind, indent });
+      }
+      out.push(`<li>${inlineMarkdown(item[2])}`);
+    } else if (heading) {
+      flushPara();
+      closeList();
+      out.push(`<h4>${inlineMarkdown(heading[1])}</h4>`);
+    } else if (!line) {
+      flushPara();
+      closeList();
+    } else {
+      closeList();
+      para.push(line);
+    }
+  }
+  flushPara();
+  closeList();
+  return out.join("");
+}
+
 export function escapeHtml(raw: string): string {
   return raw
     .replace(/&/g, "&amp;")
