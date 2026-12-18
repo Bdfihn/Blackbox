@@ -52,7 +52,7 @@ Four layers, from raw to readable. Timestamps are stored in UTC. Views expose lo
 - **Events** — the permanent archive: `(start, end, source, kind, identifier, metadata)`. `identifier` is whatever the source reported (process name, site, repo, phone number). `metadata` keeps every other field (window title, commit message, sleep stage). Never edited.
 - **Subjects** — what time is spent on: a game, a repo, a site, a person, sleep. Many identifiers map to one subject (`LeagueClient.exe` and `League of Legends.exe` are one game), and each subject has a type and a category. Known identifiers are matched by rule; the LLM proposes a subject once for each new one. Your edits (rename, merge, recategorize) override both and apply to all past events.
 - **Activities** — how a day divides up: continuous stretches of time with a main subject and side subjects, such as an afternoon of coding with chat and docs alongside. Rules set the boundaries: short interruptions don't break an activity, and long idle gaps and sleep do. The main subject is the one with the most focused time. The LLM only writes the activity's short title. Activities are rebuilt whenever their events or subjects change, except for titles you've edited.
-- **Days** — one row per logical day of computed measures: sleep timing and duration, focused time by category, late-night screen time, commits, steps, resting HR, HRV, messages, and each source's covered hours. This is the unit for relationships. A measure is NULL on days its source didn't cover.
+- **Days** — one row per logical day of computed measures: sleep timing and duration, focused time by category, commits, steps, resting HR, HRV, messages, and each source's covered hours. This is the unit for relationships. A measure is NULL on days its source didn't cover.
 
 Coverage — `(source, start, end)` intervals a source was observing — lives in its own table, so it can never be summed as activity. It doubles as the ingestion watermark.
 
@@ -70,9 +70,9 @@ One scheduler inside the app runs three steps, continuously rather than as a nig
 
 A date range control (day, week, month, custom, with previous and next) drives every page.
 
-- **Overview** — a short summary of the range, written on request from its activities and day measures. Beside it, what changed against your trailing four-week baseline (once there is at least a week of history), and the top subjects and categories by time.
+- **Overview** — a short summary of the range, written on request from its activities and day measures. Beside it, what changed against your trailing four-week baseline, and the top subjects by time.
 - **Timeline** — one row per day with hours across, activities as colored blocks, sleep as a band, and unobserved time hatched. Hover shows an activity's side subjects; click opens its events.
-- **Subject** — one page per subject, opened from the subject totals, what changed, or an activity: time over the range, the activities it appears in, when in the day it happens, and when you started and last did it.
+- **Subject** — one page per subject, reachable by clicking it anywhere: time over the range, the activities it appears in, when in the day it happens, and when you started and last did it.
 - **Sleep and body** — bedtime and wake time with their consistency, duration and stages, resting HR and HRV trends.
 - **Ask** — questions the pages don't answer.
 

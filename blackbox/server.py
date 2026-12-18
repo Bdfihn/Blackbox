@@ -15,13 +15,11 @@ from pydantic import BaseModel
 
 from .activities import get_activity_detail
 from .ask import stream_ask
-from .days import baseline_changes
 from .config import AppConfig, load_config
 from .db import connect_ro, connect_rw, init_db
 from .llm import OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
-from .subjects import list_subjects, merge_subject, reassign_alias, subject_detail, update_subject
-from .summary import stream_summary
+from .subjects import list_subjects, reassign_alias, update_subject
 from .tz import UTC, logical_day_for_dt
 
 log = logging.getLogger(__name__)
@@ -52,40 +50,6 @@ class AliasUpdate(BaseModel):
 
 class IngestRequest(BaseModel):
     date: str
-
-
-class MergeRequest(BaseModel):
-    into: int
-
-
-class SummaryRequest(BaseModel):
-    start: str
-    end: str
-
-
-def _event_stream(produce) -> StreamingResponse:
-    async def body() -> AsyncIterator[bytes]:
-        queue: asyncio.Queue = asyncio.Queue()
-        loop = asyncio.get_running_loop()
-
-        def _run():
-            try:
-                for item in produce():
-                    loop.call_soon_threadsafe(queue.put_nowait, item)
-            except Exception as exc:
-                loop.call_soon_threadsafe(queue.put_nowait, {"type": "error", "error": str(exc)})
-            finally:
-                loop.call_soon_threadsafe(queue.put_nowait, None)
-
-        worker = asyncio.create_task(asyncio.to_thread(_run))
-        while True:
-            item = await queue.get()
-            if item is None:
-                break
-            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n".encode("utf-8")
-        await worker
-
-    return StreamingResponse(body(), media_type="text/event-stream")
 
 
 def _valid_date(raw: str) -> str:
@@ -258,12 +222,10 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
                     (start_day, end_day),
                 ).fetchall()
             ]
-            changes = baseline_changes(conn, start_day, end_day)
         finally:
             conn.close()
 
         return {
-            "changes": changes,
             "start": start_day,
             "end": end_day,
             "days": days,
@@ -332,39 +294,8 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
             raise HTTPException(status_code=404, detail="Subject not found")
         return updated
 
-    def rebuild_in_background() -> None:
-        asyncio.get_running_loop().create_task(asyncio.to_thread(pipe.build_stale))
-
-    @app.get("/api/subjects/{subject_id}/detail")
-    def get_subject_detail(subject_id: int, start: str = Query(...), end: str = Query(...)):
-        conn = connect_ro(config.db_path)
-        try:
-            detail = subject_detail(conn, subject_id, _valid_date(start), _valid_date(end))
-        finally:
-            conn.close()
-        if not detail:
-            raise HTTPException(status_code=404, detail="Subject not found")
-        return detail
-
-    @app.post("/api/subjects/{subject_id}/merge")
-    async def post_merge_subject(subject_id: int, body: MergeRequest):
-        conn = connect_rw(config.db_path)
-        try:
-            merged = merge_subject(conn, subject_id, body.into)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        finally:
-            conn.close()
-        rebuild_in_background()
-        return merged
-
-    @app.post("/api/summary")
-    async def summary_endpoint(body: SummaryRequest):
-        start, end = _valid_date(body.start), _valid_date(body.end)
-        return _event_stream(lambda: stream_summary(config, llm.client, start, end))
-
     @app.put("/api/aliases/{identifier:path}")
-    async def put_alias(identifier: str, body: AliasUpdate):
+    def put_alias(identifier: str, body: AliasUpdate):
         conn = connect_rw(config.db_path)
         try:
             result = reassign_alias(
@@ -375,7 +306,6 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
                 etype=body.type,
                 category=body.category,
             )
-            rebuild_in_background()
             return result
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -394,7 +324,29 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
         if not question:
             raise HTTPException(status_code=400, detail="question is required")
 
-        return _event_stream(lambda: stream_ask(config, llm.client, question))
+        async def event_stream() -> AsyncIterator[bytes]:
+            queue: asyncio.Queue = asyncio.Queue()
+            loop = asyncio.get_running_loop()
+
+            def _produce():
+                try:
+                    for item in stream_ask(config, llm.client, question):
+                        loop.call_soon_threadsafe(queue.put_nowait, item)
+                except Exception as exc:
+                    loop.call_soon_threadsafe(queue.put_nowait, {"type": "error", "error": str(exc)})
+                finally:
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
+
+            threading_task = asyncio.create_task(asyncio.to_thread(_produce))
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                payload = f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+                yield payload.encode("utf-8")
+            await threading_task
+
+        return StreamingResponse(event_stream(), media_type="text/event-stream")
 
     static_dir = Path(config.static_dir)
     assets_dir = static_dir / "assets"

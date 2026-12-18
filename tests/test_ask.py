@@ -1,8 +1,15 @@
 from datetime import datetime, timedelta
 import pytest
 
-from blackbox.ask import compare_tool, infer_chart, query_tool, search_tool, stream_ask
-from blackbox.db import replace_window, validate_readonly_sql
+from blackbox.ask import (
+    correlate_tool,
+    infer_chart,
+    run_sql_tool,
+    search_text_tool,
+    stream_ask,
+    validate_readonly_sql,
+)
+from blackbox.db import replace_window
 from blackbox.tz import UTC
 
 
@@ -19,7 +26,7 @@ def test_validate_readonly_sql_blocks_mutations():
             validate_readonly_sql(bad)
 
 
-def test_query_compare_and_search_tools(db_conn, test_config):
+def test_run_sql_correlate_and_fts(db_conn, test_config):
     tz = test_config.tz
     for i in range(10):
         day = datetime(2026, 7, 1 + i, 15, 0, tzinfo=UTC)
@@ -44,20 +51,22 @@ def test_query_compare_and_search_tools(db_conn, test_config):
             4,
         )
 
-    res = query_tool(test_config.db_path, "SELECT logical_day, active_secs FROM v_days ORDER BY logical_day")
+    res = run_sql_tool(test_config.db_path, "SELECT logical_day, active_secs FROM v_days ORDER BY logical_day")
     assert res["ok"] is True
     assert res["row_count"] == 10
     assert res["chart"]["type"] == "bar"
 
-    split = compare_tool(test_config.db_path, "active_secs > 5400", "sleep_secs")
-    assert split["ok"] is True
-    assert split["condition_true"]["n"] + split["condition_false"]["n"] == 10
-    assert split["chart"]["type"] == "compare"
+    corr = correlate_tool(
+        test_config.db_path,
+        "SELECT logical_day, active_secs FROM v_days",
+        "SELECT logical_day, sleep_secs FROM v_days",
+        lag=0,
+    )
+    assert corr["ok"] is True
+    assert corr["stats"]["n"] == 10
+    assert corr["chart"]["type"] == "scatter"
 
-    broken = compare_tool(test_config.db_path, "no_such_column > 1", "sleep_secs")
-    assert broken["ok"] is False and "no_such_column" in broken["error"]
-
-    fts = search_tool(test_config.db_path, "Blackbox")
+    fts = search_text_tool(test_config.db_path, "Blackbox")
     assert fts["ok"] is True
     assert fts["row_count"] >= 1
 
@@ -77,7 +86,7 @@ class _FakeAskOllama:
             return iter([{
                 "message": {
                     "content": "",
-                    "tool_calls": [{"function": {"name": "query", "arguments": {"sql": "SELECT nonexistent FROM v_days"}}}],
+                    "tool_calls": [{"function": {"name": "run_sql", "arguments": {"sql": "SELECT nonexistent FROM v_days"}}}],
                 }
             }])
         if self.round == 2:
@@ -85,7 +94,7 @@ class _FakeAskOllama:
             return iter([{
                 "message": {
                     "content": "",
-                    "tool_calls": [{"function": {"name": "query", "arguments": {"sql": "SELECT COUNT(*) AS cnt FROM v_days"}}}],
+                    "tool_calls": [{"function": {"name": "run_sql", "arguments": {"sql": "SELECT COUNT(*) AS cnt FROM v_days"}}}],
                 }
             }])
         return iter([

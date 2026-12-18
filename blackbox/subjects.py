@@ -1,8 +1,7 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 import json
 import sqlite3
 
-from .db import mark_identifier_days_stale
 from .tz import UTC, format_utc
 from .sources.activitywatch import BROWSERS
 
@@ -247,101 +246,5 @@ def reassign_alias(
                 (category or "other").strip(),
             )
         upsert_alias(conn, identifier, target_id, proposed_by="user", confidence=1.0)
-        mark_identifier_days_stale(conn, [identifier])
     ent = conn.execute("SELECT * FROM subjects WHERE id = ?", (target_id,)).fetchone()
     return {"identifier": identifier, "subject": dict(ent)}
-
-
-def merge_subject(conn: sqlite3.Connection, source_id: int, target_id: int) -> dict:
-    if source_id == target_id:
-        raise ValueError("A subject cannot be merged into itself")
-    target = conn.execute("SELECT * FROM subjects WHERE id = ?", (target_id,)).fetchone()
-    if not target or not conn.execute("SELECT 1 FROM subjects WHERE id = ?", (source_id,)).fetchone():
-        raise ValueError("Subject not found")
-    identifiers = [r[0] for r in conn.execute("SELECT identifier FROM aliases WHERE subject_id = ?", (source_id,))]
-    with conn:
-        for identifier in identifiers:
-            upsert_alias(conn, identifier, target_id, proposed_by="user", confidence=1.0)
-        if identifiers:
-            mark_identifier_days_stale(conn, identifiers)
-        conn.execute("DELETE FROM subjects WHERE id = ?", (source_id,))
-    return dict(target)
-
-
-def _hour_buckets(spans: list[tuple[str, str]]) -> list[float]:
-    buckets = [0.0] * 24
-    for start_local, end_local in spans:
-        lo = datetime.fromisoformat(start_local)
-        hi = datetime.fromisoformat(end_local)
-        while lo < hi:
-            edge = lo.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-            step_end = min(edge, hi)
-            buckets[lo.hour] += (step_end - lo).total_seconds()
-            lo = step_end
-    return [round(b, 1) for b in buckets]
-
-
-def subject_detail(conn: sqlite3.Connection, subject_id: int, start_day: str, end_day: str) -> dict | None:
-    subject = conn.execute("SELECT id, name, type, category FROM subjects WHERE id = ?", (subject_id,)).fetchone()
-    if not subject:
-        return None
-
-    span = conn.execute(
-        "SELECT MIN(start_local) AS first_seen, MAX(end_local) AS last_seen, COUNT(*) AS events FROM v_events WHERE subject_id = ?",
-        (subject_id,),
-    ).fetchone()
-    aliases = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT a.identifier, a.proposed_by, COALESCE(SUM(e.duration_secs), 0) AS total_secs, COUNT(e.id) AS events
-            FROM aliases a
-            LEFT JOIN v_events e ON e.identifier = a.identifier
-            WHERE a.subject_id = ?
-            GROUP BY a.identifier
-            ORDER BY total_secs DESC, events DESC
-            """,
-            (subject_id,),
-        )
-    ]
-
-    in_range = conn.execute(
-        """
-        SELECT logical_day, start_local, end_local, duration_secs
-        FROM v_events
-        WHERE subject_id = ? AND logical_day >= ? AND logical_day <= ?
-        """,
-        (subject_id, start_day, end_day),
-    ).fetchall()
-    per_day: dict[str, dict] = {}
-    for ev in in_range:
-        day = per_day.setdefault(ev["logical_day"], {"logical_day": ev["logical_day"], "secs": 0.0, "events": 0})
-        day["secs"] += ev["duration_secs"] or 0.0
-        day["events"] += 1
-
-    activities = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT a.id, a.logical_day, a.start_local, a.end_local, a.duration_secs, a.title, a.main_subject, a.category,
-                   CASE WHEN a.main_subject_id = :sid THEN 'main' ELSE 'side' END AS role
-            FROM v_activities a
-            WHERE a.logical_day >= :start AND a.logical_day <= :end
-              AND (a.main_subject_id = :sid
-                   OR EXISTS (SELECT 1 FROM json_each(a.side_subjects) j WHERE json_extract(j.value, '$.subject_id') = :sid))
-            ORDER BY a.start DESC
-            """,
-            {"sid": subject_id, "start": start_day, "end": end_day},
-        )
-    ]
-
-    return {
-        **dict(subject),
-        "first_seen": span["first_seen"],
-        "last_seen": span["last_seen"],
-        "all_time_events": span["events"],
-        "aliases": aliases,
-        "days": [dict(d, secs=round(d["secs"], 1)) for d in sorted(per_day.values(), key=lambda d: d["logical_day"])],
-        "hours": _hour_buckets([(ev["start_local"], ev["end_local"]) for ev in in_range if ev["duration_secs"]]),
-        "activities": activities,
-    }

@@ -8,11 +8,17 @@ import time
 from typing import Iterator
 
 from .config import AppConfig
-from .db import connect_ro, execute_readonly, validate_readonly_sql
-from .days import compare
+from .db import connect_ro
+from .stats import align_series, compute_correlation
 
 log = logging.getLogger(__name__)
 
+_FORBIDDEN_SQL_RE = re.compile(
+    r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX)\b",
+    re.IGNORECASE,
+)
+_MAX_ROWS = 500
+_QUERY_TIMEOUT_SECS = 3.0
 _MAX_TOOL_ROUNDS = 6
 
 SCHEMA_DOC = """
@@ -21,8 +27,8 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
 1. v_days(
      logical_day TEXT,
      sleep_secs REAL, sleep_deep_secs REAL, sleep_rem_secs REAL, sleep_core_secs REAL,
-     sleep_start_local TEXT, sleep_end_local TEXT, bedtime_hour REAL, wake_hour REAL,
-     active_secs REAL, late_screen_secs REAL, late_gaming_secs REAL, coding_secs REAL, gaming_secs REAL, browsing_secs REAL,
+     sleep_start_local TEXT, sleep_end_local TEXT,
+     active_secs REAL, coding_secs REAL, gaming_secs REAL, browsing_secs REAL,
      media_secs REAL, communication_secs REAL, productivity_secs REAL, other_secs REAL,
      commits INTEGER, ai_sessions INTEGER, steps INTEGER,
      resting_hr REAL, hrv_ms REAL, walking_hr REAL, exercise_min REAL, daylight_min REAL,
@@ -31,8 +37,6 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
      agy_covered_hours REAL, iphone_health_covered_hours REAL, iphone_social_covered_hours REAL
    )
    Note: A source's metrics are NULL (not 0) on days it did not cover. sleep_secs is the night's sleep starting on that logical_day.
-   bedtime_hour and wake_hour are hours since 00:00 of logical_day for that night's main sleep (25.5 means 01:30 the next morning).
-   late_screen_secs and late_gaming_secs count PC time from 22:00 on.
 
 2. v_events(
      id INTEGER, start TEXT, end TEXT, start_local TEXT, end_local TEXT, logical_day TEXT,
@@ -62,8 +66,8 @@ ASK_TOOLS = [
     {
         "type": "function",
         "function": {
-            "name": "query",
-            "description": "Run a read-only SQLite SELECT against v_days, v_events, v_activities, or v_coverage.",
+            "name": "run_sql",
+            "description": "Execute a read-only SQLite SELECT query against v_days, v_events, v_activities, or v_coverage.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -76,38 +80,69 @@ ASK_TOOLS = [
     {
         "type": "function",
         "function": {
-            "name": "compare",
-            "description": (
-                "Split days by a condition and compare an outcome between the days where it held and the days where it did not. "
-                "Reports each group's size, mean and median, and the difference, and flags groups too small to trust."
-            ),
+            "name": "correlate",
+            "description": "Compute Pearson and Spearman correlation between two daily series returned by SQL queries of (day, value).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "condition": {"type": "string", "description": "SQL boolean expression over v_days columns, e.g. late_gaming_secs > 3600."},
-                    "outcome": {"type": "string", "description": "A v_days column or numeric SQL expression over v_days columns, e.g. sleep_secs."},
-                    "lag": {"type": "integer", "description": "Days after the condition day to read the outcome (0 = same logical_day, 1 = next day).", "default": 0},
+                    "series_a_sql": {"type": "string", "description": "SQL returning two columns: (logical_day, numeric_value)."},
+                    "series_b_sql": {"type": "string", "description": "SQL returning two columns: (logical_day, numeric_value)."},
+                    "lag": {"type": "integer", "description": "Day offset applied to series_b relative to series_a (0 = same logical_day, 1 = next day).", "default": 0},
+                    "label_a": {"type": "string", "description": "Human label for series A."},
+                    "label_b": {"type": "string", "description": "Human label for series B."},
                 },
-                "required": ["condition", "outcome"],
+                "required": ["series_a_sql", "series_b_sql"],
             },
         },
     },
     {
         "type": "function",
         "function": {
-            "name": "search",
+            "name": "search_text",
             "description": "Full-text search over activity titles, AI session summaries, commits, and window titles.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "text": {"type": "string", "description": "Keywords to search for."},
+                    "query": {"type": "string", "description": "Keywords to search for."},
                     "limit": {"type": "integer", "description": "Maximum results (default 15).", "default": 15},
                 },
-                "required": ["text"],
+                "required": ["query"],
             },
         },
     },
 ]
+
+
+def validate_readonly_sql(sql: str) -> str:
+    cleaned = (sql or "").strip()
+    if cleaned.endswith(";"):
+        cleaned = cleaned[:-1].strip()
+    if not cleaned:
+        raise ValueError("Empty SQL query")
+    if ";" in cleaned:
+        raise ValueError("Multiple SQL statements are not allowed")
+    upper = cleaned.lstrip("(").upper()
+    if not (upper.startswith("SELECT") or upper.startswith("WITH")):
+        raise ValueError("Only SELECT or WITH queries are allowed")
+    if _FORBIDDEN_SQL_RE.search(cleaned):
+        raise ValueError("Write or administrative SQL keywords are not allowed")
+    return cleaned
+
+
+def _execute_readonly(db_path: Path, sql: str) -> tuple[list[str], list[list], int]:
+    validated = validate_readonly_sql(sql)
+    conn = connect_ro(db_path)
+    deadline = time.monotonic() + _QUERY_TIMEOUT_SECS
+    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10000)
+    try:
+        cur = conn.execute(validated)
+        columns = [desc[0] for desc in cur.description] if cur.description else []
+        all_rows = cur.fetchmany(_MAX_ROWS + 1)
+        truncated = len(all_rows) > _MAX_ROWS
+        rows = [list(r) for r in all_rows[:_MAX_ROWS]]
+        return columns, rows, (len(rows) if not truncated else _MAX_ROWS)
+    finally:
+        conn.close()
 
 
 def _is_number(val) -> bool:
@@ -155,9 +190,9 @@ def infer_chart(columns: list[str], rows: list[list]) -> dict | None:
     return None
 
 
-def query_tool(db_path: Path, sql: str) -> dict:
+def run_sql_tool(db_path: Path, sql: str) -> dict:
     try:
-        columns, rows, row_count = execute_readonly(db_path, sql)
+        columns, rows, row_count = _execute_readonly(db_path, sql)
         chart = infer_chart(columns, rows)
         return {
             "ok": True,
@@ -175,12 +210,52 @@ def query_tool(db_path: Path, sql: str) -> dict:
         }
 
 
-def compare_tool(db_path: Path, condition: str, outcome: str, lag: int = 0) -> dict:
+def correlate_tool(
+    db_path: Path,
+    series_a_sql: str,
+    series_b_sql: str,
+    lag: int = 0,
+    label_a: str = "Series A",
+    label_b: str = "Series B",
+) -> dict:
     try:
-        result = compare(db_path, condition, outcome, lag=int(lag))
-        return {"ok": True, "row_count": len(result["points"]), "chart": {"type": "compare"}, **result}
+        cols_a, rows_a, _ = _execute_readonly(db_path, series_a_sql)
+        cols_b, rows_b, _ = _execute_readonly(db_path, series_b_sql)
+        if len(cols_a) < 2 or len(cols_b) < 2:
+            raise ValueError("Each series query must return at least two columns: (day, value)")
+
+        pairs = align_series(
+            [(r[0], r[1]) for r in rows_a],
+            [(r[0], r[1]) for r in rows_b],
+            lag_days=int(lag),
+        )
+        stats = compute_correlation(pairs)
+        return {
+            "ok": True,
+            "series_a_sql": series_a_sql,
+            "series_b_sql": series_b_sql,
+            "lag": int(lag),
+            "label_a": label_a,
+            "label_b": label_b,
+            "row_count": stats["n"],
+            "stats": stats,
+            "points": pairs,
+            "chart": {
+                "type": "scatter",
+                "x_label": label_a,
+                "y_label": label_b,
+                "lag": int(lag),
+                "stats": stats,
+            },
+        }
     except Exception as exc:
-        return {"ok": False, "condition": condition, "outcome": outcome, "lag": lag, "error": str(exc)}
+        return {
+            "ok": False,
+            "series_a_sql": series_a_sql,
+            "series_b_sql": series_b_sql,
+            "lag": lag,
+            "error": str(exc),
+        }
 
 
 def _sanitize_fts_query(query: str) -> str:
@@ -190,7 +265,7 @@ def _sanitize_fts_query(query: str) -> str:
     return " ".join(f'"{t}"' for t in tokens)
 
 
-def search_tool(db_path: Path, query: str, limit: int = 15) -> dict:
+def search_text_tool(db_path: Path, query: str, limit: int = 15) -> dict:
     safe_limit = max(1, min(int(limit), 50))
     fts_query = _sanitize_fts_query(query)
     conn = connect_ro(db_path)
@@ -230,7 +305,7 @@ def search_tool(db_path: Path, query: str, limit: int = 15) -> dict:
 def _compact_tool_payload_for_llm(tool_name: str, result: dict) -> str:
     if not result.get("ok"):
         return json.dumps(result, ensure_ascii=False)
-    if tool_name == "query":
+    if tool_name == "run_sql":
         trimmed = {
             "ok": True,
             "columns": result["columns"],
@@ -239,8 +314,15 @@ def _compact_tool_payload_for_llm(tool_name: str, result: dict) -> str:
             "truncated_for_llm": result["row_count"] > 40,
         }
         return json.dumps(trimmed, ensure_ascii=False)
-    if tool_name == "compare":
-        trimmed = {k: v for k, v in result.items() if k not in ("points", "chart")}
+    if tool_name == "correlate":
+        trimmed = {
+            "ok": True,
+            "lag": result["lag"],
+            "label_a": result["label_a"],
+            "label_b": result["label_b"],
+            "stats": result["stats"],
+            "sample_points": result["points"][:10],
+        }
         return json.dumps(trimmed, ensure_ascii=False)
     return json.dumps(result, ensure_ascii=False)
 
@@ -250,14 +332,12 @@ def _system_prompt(cfg: AppConfig) -> str:
     return (
         "You are Blackbox, a grounded personal data assistant.\n"
         f"Today's local date is {today_local} (timezone: {cfg.timezone}, logical day starts at {cfg.day_boundary_hour:02d}:00).\n"
-        "Never guess or invent numbers, and never do arithmetic yourself: every figure in your answer must come from a tool result.\n"
-        "Use query for amounts and lists, search for finding things by name or text, and compare for whether one thing goes with another.\n"
-        "If a query returns an error, read the error and call query again with fixed SQL.\n"
-        "For relationship questions (e.g. does late gaming cut sleep), call compare(condition, outcome, lag). "
-        "sleep_secs on a logical_day is that same night's sleep, so lag=0 tests the same night. "
-        "Report both groups' sizes and values and the difference; if the result is not reliable, say the sample is too small to conclude anything.\n"
-        "Keep your answer concise, factual, and mindful of partial coverage (covered_hours < 24 or NULL values). "
-        "Write plain sentences with no Markdown: no asterisks, bullets, or headings.\n\n"
+        "Never guess or invent numbers. Always use the tools (run_sql, correlate, search_text) to inspect the user's SQLite views before answering.\n"
+        "If a SQL query returns an error, inspect the error and call run_sql again with fixed SQL.\n"
+        "For correlation questions (e.g. gaming vs sleep), use correlate(series_a_sql, series_b_sql, lag). "
+        "Note that sleep_secs in v_days already represents that night's sleep (starting on logical_day), so lag=0 tests same-night sleep and lag=1 tests next-night sleep. "
+        "Always report n, effect size (r), p-value, and state honestly when there is no reliable relationship.\n"
+        "Keep your answer concise, factual, and mindful of partial coverage (covered_hours < 24 or NULL values).\n\n"
         + SCHEMA_DOC
     )
 
@@ -305,19 +385,21 @@ def stream_ask(cfg: AppConfig, llm_client, question: str) -> Iterator[dict]:
             args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
             yield {"type": "tool_call", "name": name, "args": args}
 
-            if name == "query":
-                res = query_tool(cfg.db_path, str(args.get("sql", "")))
-            elif name == "compare":
-                res = compare_tool(
+            if name == "run_sql":
+                res = run_sql_tool(cfg.db_path, str(args.get("sql", "")))
+            elif name == "correlate":
+                res = correlate_tool(
                     cfg.db_path,
-                    str(args.get("condition", "")),
-                    str(args.get("outcome", "")),
+                    str(args.get("series_a_sql", "")),
+                    str(args.get("series_b_sql", "")),
                     lag=int(args.get("lag", 0)),
+                    label_a=str(args.get("label_a", "Series A")),
+                    label_b=str(args.get("label_b", "Series B")),
                 )
-            elif name == "search":
-                res = search_tool(
+            elif name == "search_text":
+                res = search_text_tool(
                     cfg.db_path,
-                    str(args.get("text", "")),
+                    str(args.get("query", "")),
                     limit=int(args.get("limit", 15)),
                 )
             else:

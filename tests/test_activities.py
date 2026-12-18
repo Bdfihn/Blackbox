@@ -116,22 +116,3 @@ def test_a_day_ingested_but_never_built_is_built_on_the_next_pass(db_conn, test_
 
     assert db_conn.execute("SELECT COUNT(*) FROM activities WHERE logical_day = '2026-07-01'").fetchone()[0] == 1
     assert db_conn.execute("SELECT COUNT(*) FROM stale_days").fetchone()[0] == 0
-
-
-def test_titles_that_failed_while_the_model_was_down_are_retried_later(db_conn, test_config, monkeypatch):
-    t0 = datetime(2026, 7, 1, 15, 0, tzinfo=UTC)
-    replace_window(
-        db_conn, "activitywatch", t0, t0 + timedelta(hours=1),
-        [{"start": t0, "end": t0 + timedelta(minutes=40), "kind": "window", "identifier": "Code.exe", "metadata": {"title": "db.py"}}],
-        [(t0, t0 + timedelta(hours=1))], test_config.tz, 4,
-    )
-    llm = _RecordingLLM(db_conn)
-    llm.title_activity = lambda context: None
-    pipeline = Pipeline(test_config, llm=llm)
-    monkeypatch.setattr(pipeline, "_build_sources", lambda only=None: [])
-    pipeline.run_incremental()
-    assert db_conn.execute("SELECT title_source FROM activities").fetchone()[0] == "pending"
-
-    llm.title_activity = lambda context: "Editing db.py"
-    pipeline.run_incremental()
-    assert db_conn.execute("SELECT title, title_source FROM activities").fetchone()[:] == ("Editing db.py", "llm")

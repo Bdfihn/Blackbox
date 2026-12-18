@@ -6,11 +6,7 @@ export interface DayRow {
   sleep_core_secs: number | null;
   sleep_start_local: string | null;
   sleep_end_local: string | null;
-  bedtime_hour: number | null;
-  wake_hour: number | null;
   active_secs: number | null;
-  late_screen_secs: number | null;
-  late_gaming_secs: number | null;
   coding_secs: number | null;
   gaming_secs: number | null;
   browsing_secs: number | null;
@@ -92,33 +88,7 @@ export interface SleepStageRow {
   stage: string;
 }
 
-export interface ChangeItem {
-  kind: "measure" | "subject";
-  key: string;
-  subject_id?: number;
-  label: string;
-  unit: string;
-  range_mean: number;
-  baseline_mean: number;
-  diff: number;
-  range_days: number;
-  baseline_days: number;
-  score: number | null;
-  range_text: string;
-  baseline_text: string;
-  diff_text: string;
-}
-
-export interface BaselineChanges {
-  baseline_start: string;
-  baseline_end: string;
-  baseline_days: number;
-  enough_history: boolean;
-  changes: ChangeItem[];
-}
-
 export interface DashboardResponse {
-  changes: BaselineChanges;
   start: string;
   end: string;
   days: DayRow[];
@@ -160,18 +130,23 @@ export interface HealthInfo {
 }
 
 export interface ChartSpec {
-  type: "line" | "bar" | "hbar" | "compare";
+  type: "line" | "bar" | "hbar" | "scatter";
   x?: string;
   y?: string;
   series?: string[];
-}
-
-export interface CompareGroup {
-  n: number;
-  mean: number | null;
-  median: number | null;
-  mean_text?: string;
-  median_text?: string;
+  x_label?: string;
+  y_label?: string;
+  lag?: number;
+  stats?: {
+    n: number;
+    pearson_r: number | null;
+    pearson_p: number | null;
+    spearman_rho: number | null;
+    spearman_p: number | null;
+    slope: number | null;
+    intercept: number | null;
+    verdict: string;
+  };
 }
 
 export interface AskStreamEvent {
@@ -182,62 +157,16 @@ export interface AskStreamEvent {
   result?: {
     ok: boolean;
     sql?: string;
-    condition?: string;
-    outcome?: string;
-    lag?: number;
-    unit?: string | null;
-    condition_true?: CompareGroup;
-    condition_false?: CompareGroup;
-    difference?: number;
-    difference_text?: string;
-    excluded_days?: number;
-    reliable?: boolean;
-    note?: string;
+    series_a_sql?: string;
+    series_b_sql?: string;
     columns?: string[];
     rows?: unknown[][];
     row_count?: number;
     chart?: ChartSpec | null;
-    points?: Array<{ day: string; outcome_day: string; group: boolean; value: number }>;
+    points?: Array<{ day: string; target_day: string; a: number; b: number }>;
+    stats?: ChartSpec["stats"];
     results?: Array<Record<string, unknown>>;
     error?: string;
   };
   error?: string;
-}
-
-export interface SummaryStreamEvent {
-  type: "facts" | "token" | "done" | "error";
-  text?: string;
-  error?: string;
-}
-
-export interface SubjectSummary {
-  id: number;
-  name: string;
-  type: string;
-  category: string;
-  alias_count: number;
-}
-
-export interface SubjectDetail {
-  id: number;
-  name: string;
-  type: string;
-  category: string;
-  first_seen: string | null;
-  last_seen: string | null;
-  all_time_events: number;
-  aliases: Array<{ identifier: string; proposed_by: string; total_secs: number; events: number }>;
-  days: Array<{ logical_day: string; secs: number; events: number }>;
-  hours: number[];
-  activities: Array<{
-    id: number;
-    logical_day: string;
-    start_local: string;
-    end_local: string;
-    duration_secs: number;
-    title: string;
-    main_subject: string;
-    category: string;
-    role: "main" | "side";
-  }>;
 }

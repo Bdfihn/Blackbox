@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-import time
 from zoneinfo import ZoneInfo
 
 from .tz import build_tz_transitions, format_utc, logical_day_for_dt, parse_utc, split_interval_by_logical_day
@@ -187,22 +186,14 @@ sleep_seg AS (
     SELECT
         s.logical_day,
         SUM(s.focused_secs) AS sleep_secs,
+        MIN(s.start_local) AS sleep_start_local,
+        MAX(s.end_local) AS sleep_end_local,
         SUM(COALESCE(CAST(json_extract(s.details, '$.deep_secs') AS REAL), 0)) AS sleep_deep_secs,
         SUM(COALESCE(CAST(json_extract(s.details, '$.rem_secs') AS REAL), 0)) AS sleep_rem_secs,
         SUM(COALESCE(CAST(json_extract(s.details, '$.core_secs') AS REAL), 0)) AS sleep_core_secs
     FROM v_activities s
     WHERE s.category = 'sleep'
     GROUP BY s.logical_day
-),
-main_sleep AS (
-    SELECT logical_day, start_local AS sleep_start_local, end_local AS sleep_end_local
-    FROM (
-        SELECT logical_day, start_local, end_local,
-               ROW_NUMBER() OVER (PARTITION BY logical_day ORDER BY focused_secs DESC) AS rn
-        FROM v_activities
-        WHERE category = 'sleep'
-    )
-    WHERE rn = 1
 ),
 ev AS (
     SELECT
@@ -215,8 +206,6 @@ ev AS (
         SUM(CASE WHEN source = 'activitywatch' AND category = 'communication' THEN duration_secs ELSE 0 END) AS communication_secs,
         SUM(CASE WHEN source = 'activitywatch' AND category = 'productivity' THEN duration_secs ELSE 0 END) AS productivity_secs,
         SUM(CASE WHEN source = 'activitywatch' AND category NOT IN ('coding', 'gaming', 'browsing', 'media', 'communication', 'productivity') THEN duration_secs ELSE 0 END) AS other_secs,
-        SUM(CASE WHEN source = 'activitywatch' AND (julianday(start_local) - julianday(logical_day)) * 24 >= 22 THEN duration_secs ELSE 0 END) AS late_screen_secs,
-        SUM(CASE WHEN source = 'activitywatch' AND category = 'gaming' AND (julianday(start_local) - julianday(logical_day)) * 24 >= 22 THEN duration_secs ELSE 0 END) AS late_gaming_secs,
         SUM(CASE WHEN source = 'git' AND kind = 'commit' THEN 1 ELSE 0 END) AS commits,
         SUM(CASE WHEN source IN ('claude_code', 'agy') AND kind = 'ai_session' THEN 1 ELSE 0 END) AS ai_sessions,
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'steps' THEN COALESCE(CAST(json_extract(metadata, '$.steps') AS REAL), 0) ELSE 0 END) AS steps,
@@ -242,10 +231,8 @@ SELECT
     CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_deep_secs, ev.raw_deep_secs, 0) ELSE NULL END AS sleep_deep_secs,
     CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_rem_secs, ev.raw_rem_secs, 0) ELSE NULL END AS sleep_rem_secs,
     CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_core_secs, ev.raw_core_secs, 0) ELSE NULL END AS sleep_core_secs,
-    ms.sleep_start_local,
-    ms.sleep_end_local,
-    ROUND((julianday(ms.sleep_start_local) - julianday(d.logical_day)) * 24, 2) AS bedtime_hour,
-    ROUND((julianday(ms.sleep_end_local) - julianday(d.logical_day)) * 24, 2) AS wake_hour,
+    ss.sleep_start_local,
+    ss.sleep_end_local,
     CASE WHEN COALESCE(cov.aw_covered_hours, 0) > 0 THEN COALESCE(ev.aw_active_secs, 0) ELSE NULL END AS active_secs,
     CASE WHEN COALESCE(cov.aw_covered_hours, 0) > 0 THEN COALESCE(ev.coding_secs, 0) ELSE NULL END AS coding_secs,
     CASE WHEN COALESCE(cov.aw_covered_hours, 0) > 0 THEN COALESCE(ev.gaming_secs, 0) ELSE NULL END AS gaming_secs,
@@ -254,8 +241,6 @@ SELECT
     CASE WHEN COALESCE(cov.aw_covered_hours, 0) > 0 THEN COALESCE(ev.communication_secs, 0) ELSE NULL END AS communication_secs,
     CASE WHEN COALESCE(cov.aw_covered_hours, 0) > 0 THEN COALESCE(ev.productivity_secs, 0) ELSE NULL END AS productivity_secs,
     CASE WHEN COALESCE(cov.aw_covered_hours, 0) > 0 THEN COALESCE(ev.other_secs, 0) ELSE NULL END AS other_secs,
-    CASE WHEN COALESCE(cov.aw_covered_hours, 0) > 0 THEN COALESCE(ev.late_screen_secs, 0) ELSE NULL END AS late_screen_secs,
-    CASE WHEN COALESCE(cov.aw_covered_hours, 0) > 0 THEN COALESCE(ev.late_gaming_secs, 0) ELSE NULL END AS late_gaming_secs,
     CASE WHEN COALESCE(cov.git_covered_hours, 0) > 0 THEN COALESCE(ev.commits, 0) ELSE NULL END AS commits,
     CASE WHEN COALESCE(cov.claude_code_covered_hours, 0) + COALESCE(cov.agy_covered_hours, 0) > 0 THEN COALESCE(ev.ai_sessions, 0) ELSE NULL END AS ai_sessions,
     CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ev.steps, 0) ELSE NULL END AS steps,
@@ -277,7 +262,6 @@ SELECT
 FROM all_days d
 LEFT JOIN cov ON cov.logical_day = d.logical_day
 LEFT JOIN sleep_seg ss ON ss.logical_day = d.logical_day
-LEFT JOIN main_sleep ms ON ms.logical_day = d.logical_day
 LEFT JOIN ev ON ev.logical_day = d.logical_day;
 """
 
@@ -295,62 +279,6 @@ def display_name(identifier: str | None) -> str | None:
     if name != identifier and " " not in name:
         name = _CAMEL_RE.sub(" ", name)
     return name or identifier
-
-
-_FORBIDDEN_SQL_RE = re.compile(
-    r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX)\b",
-    re.IGNORECASE,
-)
-MAX_QUERY_ROWS = 500
-_QUERY_TIMEOUT_SECS = 3.0
-
-
-def validate_readonly_sql(sql: str) -> str:
-    cleaned = (sql or "").strip()
-    if cleaned.endswith(";"):
-        cleaned = cleaned[:-1].strip()
-    if not cleaned:
-        raise ValueError("Empty SQL query")
-    if ";" in cleaned:
-        raise ValueError("Multiple SQL statements are not allowed")
-    upper = cleaned.lstrip("(").upper()
-    if not (upper.startswith("SELECT") or upper.startswith("WITH")):
-        raise ValueError("Only SELECT or WITH queries are allowed")
-    if _FORBIDDEN_SQL_RE.search(cleaned):
-        raise ValueError("Write or administrative SQL keywords are not allowed")
-    return cleaned
-
-
-def execute_readonly(db_path: Path, sql: str) -> tuple[list[str], list[list], int]:
-    validated = validate_readonly_sql(sql)
-    conn = connect_ro(db_path)
-    deadline = time.monotonic() + _QUERY_TIMEOUT_SECS
-    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10000)
-    try:
-        cur = conn.execute(validated)
-        columns = [desc[0] for desc in cur.description] if cur.description else []
-        all_rows = cur.fetchmany(MAX_QUERY_ROWS + 1)
-        truncated = len(all_rows) > MAX_QUERY_ROWS
-        rows = [list(r) for r in all_rows[:MAX_QUERY_ROWS]]
-        return columns, rows, (len(rows) if not truncated else MAX_QUERY_ROWS)
-    finally:
-        conn.close()
-
-
-def mark_stale_days(conn: sqlite3.Connection, days) -> None:
-    conn.executemany("INSERT OR IGNORE INTO stale_days (logical_day) VALUES (?)", [(d,) for d in days])
-
-
-def mark_identifier_days_stale(conn: sqlite3.Connection, identifiers: list[str]) -> list[str]:
-    marks = ",".join("?" for _ in identifiers)
-    days = [
-        r[0]
-        for r in conn.execute(
-            f"SELECT DISTINCT logical_day FROM v_events WHERE identifier IN ({marks})", identifiers
-        )
-    ]
-    mark_stale_days(conn, days)
-    return days
 
 
 def connect_rw(db_path: str | Path) -> sqlite3.Connection:
@@ -491,6 +419,9 @@ def replace_window(
                 cov_inserts,
             )
 
-        mark_stale_days(conn, touched_days)
+        conn.executemany(
+            "INSERT OR IGNORE INTO stale_days (logical_day) VALUES (?)",
+            [(d,) for d in touched_days],
+        )
 
     return sorted(touched_days)

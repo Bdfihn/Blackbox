@@ -1,19 +1,8 @@
 import "./style.css";
 import { fetchHealth } from "./api";
 import { AskView } from "./components/AskView";
-import { mountOverview } from "./components/OverviewView";
-import { mountSleepView } from "./components/SleepView";
-import { mountSubject } from "./components/SubjectView";
-import { mountTimeline } from "./components/TimelineView";
-import { RangeState } from "./range";
+import { DashboardView } from "./components/Dashboard";
 import type { HealthInfo } from "./types";
-
-const TABS = [
-  ["overview", "Overview"],
-  ["timeline", "Timeline"],
-  ["sleep", "Sleep"],
-  ["ask", "Ask"],
-] as const;
 
 async function bootstrap(): Promise<void> {
   const app = document.getElementById("app");
@@ -39,31 +28,31 @@ async function bootstrap(): Promise<void> {
         <span class="status-pill">${health.events.toLocaleString()} events · ${health.activities.toLocaleString()} activities · ${health.timezone}</span>
       </div>
       <nav class="nav-tabs">
-        ${TABS.map(([id, label]) => `<a class="nav-btn" data-tab="${id}" href="#/${id}">${label}</a>`).join("")}
+        <button class="nav-btn active" data-tab="dashboard">Dashboard</button>
+        <button class="nav-btn" data-tab="ask">Ask</button>
       </nav>
     </header>
     <main class="container" id="main-view"></main>
   `;
 
   const mainView = document.getElementById("main-view") as HTMLElement;
-  const range = new RangeState(health.today);
+  const dash = new DashboardView(mainView, health, tooltip);
   const ask = new AskView(mainView);
 
-  const route = () => {
-    const [page, arg] = window.location.hash.replace(/^#\/?/, "").split("/");
-    const current = page || "overview";
-    app.querySelectorAll<HTMLElement>(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === current));
-    tooltip.style.display = "none";
-    if (current === "timeline") void mountTimeline(mainView, health, range, tooltip);
-    else if (current === "sleep") void mountSleepView(mainView, range);
-    else if (current === "subject" && arg) void mountSubject(mainView, health, range, Number(arg));
-    else if (current === "ask") ask.mount();
-    else void mountOverview(mainView, range);
-  };
+  await dash.mount();
 
-  range.onChange(route);
-  window.addEventListener("hashchange", route);
-  route();
+  app.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      app.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const tab = btn.getAttribute("data-tab");
+      if (tab === "ask") {
+        ask.mount();
+      } else {
+        void dash.mount();
+      }
+    });
+  });
 }
 
 void bootstrap();
