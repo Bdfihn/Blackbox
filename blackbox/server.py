@@ -128,7 +128,6 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
         start: str | None = Query(default=None),
         end: str | None = Query(default=None),
         category: str | None = Query(default=None),
-        subject_id: int | None = Query(default=None),
     ):
         today = logical_day_for_dt(datetime.now(UTC), config.tz, config.day_boundary_hour)
         start_day = _valid_date(start) if start else (date.fromisoformat(today) - timedelta(days=6)).isoformat()
@@ -151,9 +150,6 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
             if category:
                 act_clauses.append("category = ?")
                 act_params.append(category)
-            if subject_id is not None:
-                act_clauses.append("main_subject_id = ?")
-                act_params.append(subject_id)
 
             activities = [
                 dict(r)
@@ -176,9 +172,6 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
             if category:
                 ev_clauses.append("category = ?")
                 ev_params.append(category)
-            if subject_id is not None:
-                ev_clauses.append("subject_id = ?")
-                ev_params.append(subject_id)
 
             subject_totals = [
                 dict(r)
@@ -197,34 +190,34 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
                 ).fetchall()
             ]
 
-            cat_clauses = ["logical_day >= ?", "logical_day <= ?", "(source = 'activitywatch' OR kind = 'workout')"]
-            cat_params: list = [start_day, end_day]
-            if subject_id is not None:
-                cat_clauses.append("subject_id = ?")
-                cat_params.append(subject_id)
-
             category_totals = [
                 dict(r)
                 for r in conn.execute(
-                    f"""
+                    """
                     SELECT category, ROUND(SUM(duration_secs), 1) AS total_secs
                     FROM v_events
-                    WHERE {' AND '.join(cat_clauses)}
+                    WHERE logical_day >= ? AND logical_day <= ? AND (source = 'activitywatch' OR kind = 'workout')
                     GROUP BY category
                     ORDER BY total_secs DESC
                     """,
-                    cat_params,
+                    (start_day, end_day),
                 ).fetchall()
             ]
 
-            filter_subjects = [
+            sleep_stages = [
                 dict(r)
                 for r in conn.execute(
                     """
-                    SELECT DISTINCT subject_id, subject, category
-                    FROM v_events
-                    WHERE logical_day >= ? AND logical_day <= ? AND subject_id IS NOT NULL
-                    ORDER BY subject ASC
+                    SELECT a.logical_day, e.start_local, e.end_local, e.duration_secs,
+                           CASE WHEN e.kind = 'sleep_awake' THEN 'awake'
+                                ELSE COALESCE(json_extract(e.metadata, '$.stage'), 'asleep') END AS stage
+                    FROM v_activities a
+                    JOIN v_events e
+                      ON e.source = 'iphone_health'
+                     AND e.kind IN ('sleep', 'sleep_awake')
+                     AND e.start >= a.start AND e.start < a.end
+                    WHERE a.category = 'sleep' AND a.logical_day >= ? AND a.logical_day <= ?
+                    ORDER BY e.start ASC
                     """,
                     (start_day, end_day),
                 ).fetchall()
@@ -240,7 +233,7 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
             "coverage": coverage,
             "subject_totals": subject_totals,
             "category_totals": category_totals,
-            "filter_subjects": filter_subjects,
+            "sleep_stages": sleep_stages,
         }
 
     @app.get("/api/activities/{activity_id}")

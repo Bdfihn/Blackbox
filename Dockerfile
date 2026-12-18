@@ -3,6 +3,7 @@ WORKDIR /frontend
 COPY frontend/package.json frontend/tsconfig.json frontend/vite.config.ts frontend/index.html ./
 RUN npm install
 COPY frontend/src ./src
+COPY frontend/public ./public
 RUN npm run build
 
 FROM python:3.12-slim

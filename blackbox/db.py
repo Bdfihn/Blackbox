@@ -1,6 +1,7 @@
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 import sqlite3
 from zoneinfo import ZoneInfo
 
@@ -76,6 +77,10 @@ CREATE TABLE IF NOT EXISTS coverage (
 
 CREATE INDEX IF NOT EXISTS idx_coverage_source_start ON coverage(source, start, end);
 
+CREATE TABLE IF NOT EXISTS stale_days (
+    logical_day TEXT PRIMARY KEY
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS fts_search USING fts5(
     doc_type,
     doc_id UNINDEXED,
@@ -108,7 +113,7 @@ SELECT
     e.kind,
     e.identifier,
     sub.id AS subject_id,
-    COALESCE(sub.name, e.identifier) AS subject,
+    COALESCE(sub.name, display_name(e.identifier)) AS subject,
     COALESCE(sub.type, 'unknown') AS subject_type,
     COALESCE(sub.category, 'uncategorized') AS category,
     e.metadata
@@ -210,7 +215,9 @@ ev AS (
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'exercise_min' THEN CAST(json_extract(metadata, '$.value') AS REAL) END) AS exercise_min,
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'daylight_min' THEN CAST(json_extract(metadata, '$.value') AS REAL) END) AS daylight_min,
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'workout' THEN 1 ELSE 0 END) AS workouts,
-        SUM(CASE WHEN source = 'iphone_social' AND kind = 'interaction' THEN 1 ELSE 0 END) AS social_events,
+        SUM(CASE WHEN source = 'iphone_social' AND kind = 'message' THEN 1 ELSE 0 END) AS messages,
+        SUM(CASE WHEN source = 'iphone_social' AND kind = 'call' THEN 1 ELSE 0 END) AS calls,
+        SUM(CASE WHEN source = 'iphone_social' AND kind = 'email' THEN 1 ELSE 0 END) AS emails,
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'sleep' THEN duration_secs ELSE 0 END) AS raw_sleep_secs,
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'sleep' AND json_extract(metadata, '$.stage') = 'deep' THEN duration_secs ELSE 0 END) AS raw_deep_secs,
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'sleep' AND json_extract(metadata, '$.stage') = 'rem' THEN duration_secs ELSE 0 END) AS raw_rem_secs,
@@ -243,7 +250,9 @@ SELECT
     CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN ev.exercise_min ELSE NULL END AS exercise_min,
     CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN ev.daylight_min ELSE NULL END AS daylight_min,
     CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ev.workouts, 0) ELSE NULL END AS workouts,
-    CASE WHEN COALESCE(cov.iphone_social_covered_hours, 0) > 0 THEN COALESCE(ev.social_events, 0) ELSE NULL END AS social_events,
+    CASE WHEN COALESCE(cov.iphone_social_covered_hours, 0) > 0 THEN COALESCE(ev.messages, 0) ELSE NULL END AS messages,
+    CASE WHEN COALESCE(cov.iphone_social_covered_hours, 0) > 0 THEN COALESCE(ev.calls, 0) ELSE NULL END AS calls,
+    CASE WHEN COALESCE(cov.iphone_social_covered_hours, 0) > 0 THEN COALESCE(ev.emails, 0) ELSE NULL END AS emails,
     ROUND(COALESCE(cov.aw_covered_hours, 0), 2) AS aw_covered_hours,
     ROUND(COALESCE(cov.git_covered_hours, 0), 2) AS git_covered_hours,
     ROUND(COALESCE(cov.claude_code_covered_hours, 0), 2) AS claude_code_covered_hours,
@@ -257,12 +266,28 @@ LEFT JOIN ev ON ev.logical_day = d.logical_day;
 """
 
 
+_BUILD_SUFFIX_RE = re.compile(r"(-Win64-Shipping|-Win64|_x64|\.exe)$", re.IGNORECASE)
+_CAMEL_RE = re.compile(r"(?<=[a-z])(?=[A-Z])")
+
+
+def display_name(identifier: str | None) -> str | None:
+    if identifier is None:
+        return None
+    name = identifier
+    while (stripped := _BUILD_SUFFIX_RE.sub("", name)) != name:
+        name = stripped
+    if name != identifier and " " not in name:
+        name = _CAMEL_RE.sub(" ", name)
+    return name or identifier
+
+
 def connect_rw(db_path: str | Path) -> sqlite3.Connection:
     path = Path(db_path)
     if str(path) != ":memory:":
         path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.create_function("display_name", 1, display_name, deterministic=True)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -275,6 +300,7 @@ def connect_ro(db_path: str | Path) -> sqlite3.Connection:
     uri = f"file:{path.as_posix()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.create_function("display_name", 1, display_name, deterministic=True)
     conn.execute("PRAGMA query_only=ON")
     conn.execute("PRAGMA busy_timeout=5000")
     return conn
@@ -392,5 +418,10 @@ def replace_window(
                 "INSERT INTO coverage (source, start, end) VALUES (?, ?, ?)",
                 cov_inserts,
             )
+
+        conn.executemany(
+            "INSERT OR IGNORE INTO stale_days (logical_day) VALUES (?)",
+            [(d,) for d in touched_days],
+        )
 
     return sorted(touched_days)

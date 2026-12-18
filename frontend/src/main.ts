@@ -23,6 +23,7 @@ async function bootstrap(): Promise<void> {
   app.innerHTML = `
     <header class="topbar">
       <div class="brand">
+        <img class="brand-logo" src="/favicon.svg" alt="">
         <h1>Blackbox</h1>
         <span class="status-pill">${health.events.toLocaleString()} events · ${health.activities.toLocaleString()} activities · ${health.timezone}</span>
       </div>

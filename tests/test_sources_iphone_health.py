@@ -75,3 +75,16 @@ def test_health_source_respects_backup_ts_cap():
     res = src.ingest(_WINDOW_START, _WINDOW_END)
     assert res.events == []
     assert res.coverage == []
+
+
+def test_sleep_values_follow_healthkit_so_brief_wakes_are_not_counted_as_sleep():
+    conn = _make_db()
+    for rowid, (offset, minutes, value) in enumerate([(0, 40, 1), (40, 20, 3), (60, 2, 2), (62, 30, 4), (92, 25, 5)], start=1):
+        _insert_c(conn, rowid, 63, value, start=_TS + offset * 60, end=_TS + (offset + minutes) * 60)
+
+    src = IPhoneHealthSource(None, backup_ts=_WINDOW_END)
+    with patch("blackbox.sources.iphone_health.open_backup_db", side_effect=lambda *a, **kw: _mock_db(conn)):
+        res = src.ingest(_WINDOW_START, _WINDOW_END)
+
+    stages = [(e["kind"], e["metadata"]["stage"]) for e in sorted(res.events, key=lambda e: e["start"])]
+    assert stages == [("sleep", "asleep"), ("sleep", "core"), ("sleep_awake", "awake"), ("sleep", "deep"), ("sleep", "rem")]

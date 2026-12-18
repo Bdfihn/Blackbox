@@ -32,7 +32,7 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
      media_secs REAL, communication_secs REAL, productivity_secs REAL, other_secs REAL,
      commits INTEGER, ai_sessions INTEGER, steps INTEGER,
      resting_hr REAL, hrv_ms REAL, walking_hr REAL, exercise_min REAL, daylight_min REAL,
-     workouts INTEGER, social_events INTEGER,
+     workouts INTEGER, messages INTEGER, calls INTEGER, emails INTEGER,
      aw_covered_hours REAL, git_covered_hours REAL, claude_code_covered_hours REAL,
      agy_covered_hours REAL, iphone_health_covered_hours REAL, iphone_social_covered_hours REAL
    )
@@ -45,7 +45,7 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
    )
    Sources: activitywatch (kind='window'), git (kind='commit'), claude_code/agy (kind='ai_session'),
    iphone_health (kind in 'sleep','sleep_awake','sleep_in_bed','steps','heart_rate','resting_hr','hrv','walking_hr','vo2_max','exercise_min','daylight_min','workout'),
-   iphone_social (kind='interaction').
+   iphone_social (kind in 'message','call','email'; identifier is the person or group conversation; metadata has app, direction 'in'/'out', person, and subject_line for email).
    Use json_extract(metadata, '$.title') for window titles, '$.message' for commits, '$.summary' for AI sessions.
 
 3. v_activities(

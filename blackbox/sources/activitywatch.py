@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta
 import logging
+import re
+from urllib.parse import urlsplit
 
 import requests
 
@@ -12,29 +14,70 @@ _AW_HEADERS = {"Host": "localhost:5600"}
 _COVERAGE_GAP_SECS = 180.0
 _FTS_MIN_SECS = 30.0
 
-_BROWSER_SUFFIXES = {
-    "Google Chrome": "Chrome",
-    "Mozilla Firefox": "Firefox",
-    "Microsoft Edge": "Edge",
+BROWSERS = {
+    "zen.exe": "Zen Browser",
+    "chrome.exe": "Google Chrome",
+    "firefox.exe": "Mozilla Firefox",
+    "msedge.exe": "Microsoft Edge",
 }
-_SITE_SUFFIXES = ("YouTube",)
+_HOSTS = frozenset({"javaw.exe", "java.exe"})
+_AWAY_APPS = frozenset({"LockApp.exe"})
+_TITLE_SEP_RE = re.compile(r"\s+[-|–—]\s+")
+_NOTIFICATION_COUNT_RE = re.compile(r"^\(\d+\)\s*")
+_MAX_BARE_SITE_WORDS = 3
 
 
-def normalize_title(app: str, title: str) -> tuple[str, str]:
-    label = app[:-4] if app.lower().endswith(".exe") else app
-    for browser, short in _BROWSER_SUFFIXES.items():
-        suffix = f" - {browser}"
-        if title.endswith(suffix):
-            title = title[: -len(suffix)]
-            label = short
-            break
-    for site in _SITE_SUFFIXES:
-        suffix = f" - {site}"
-        if title.endswith(suffix):
-            title = title[: -len(suffix)]
-            label = site
-            break
-    return title.strip(), label
+def strip_browser_suffix(app: str, title: str) -> str:
+    browser = BROWSERS.get(app)
+    if not browser:
+        return title.strip()
+    return re.sub(rf"\s+[-—]\s+{re.escape(browser)}$", "", title).strip()
+
+
+def _domain(url: str) -> str:
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+def identify(app: str, title: str, url: str | None = None) -> str:
+    if app in BROWSERS:
+        if url and _domain(url):
+            return _domain(url)
+        parts = _TITLE_SEP_RE.split(_NOTIFICATION_COUNT_RE.sub("", title))
+        site = parts[-1].strip()
+        if len(parts) > 1 or (site and len(site.split()) <= _MAX_BARE_SITE_WORDS):
+            return site
+        return app
+    if app in _HOSTS:
+        program = re.split(r"\*|\s+\d", _TITLE_SEP_RE.split(title)[0])[0].strip()
+        return program or app
+    return app
+
+
+def _spans(events: list[dict], start: datetime, end: datetime):
+    for ev in events:
+        ts = parse_utc(ev["timestamp"])
+        dur = float(ev.get("duration") or 0.0)
+        if dur <= 0:
+            continue
+        lo, hi = max(ts, start), min(ts + timedelta(seconds=dur), end)
+        if hi > lo:
+            yield lo, hi, ev.get("data") or {}
+
+
+def _match_url(
+    title: str,
+    start: datetime,
+    end: datetime,
+    web_events: list[tuple[datetime, datetime, str, str]],
+) -> str | None:
+    best_url, best_overlap = None, 0.0
+    for ws, we, wtitle, url in web_events:
+        if ws >= end or we <= start or not wtitle or wtitle not in title:
+            continue
+        overlap = (min(end, we) - max(start, ws)).total_seconds()
+        if overlap > best_overlap:
+            best_url, best_overlap = url, overlap
+    return best_url
 
 
 def _clip_to_intervals(
@@ -67,52 +110,41 @@ class ActivityWatchSource:
 
         window_buckets = [b for b in bucket_ids if "window" in b.lower()]
         afk_buckets = [b for b in bucket_ids if "afk" in b.lower()]
+        web_buckets = [b for b in bucket_ids if "web" in b.lower()]
 
         active_intervals, afk_coverage = self._afk_intervals(afk_buckets, start, end)
+        web_events = self._web_events(web_buckets, start, end)
         raw_events: list[dict] = []
         window_coverage_raw: list[tuple[datetime, datetime]] = []
         had_error = False
 
         for bucket_id in window_buckets:
             try:
-                bucket_events = self._fetch_events(bucket_id, start, end)
-                for ev in bucket_events:
-                    ts = parse_utc(ev["timestamp"])
-                    dur = float(ev.get("duration") or 0.0)
-                    if dur <= 0:
-                        continue
-                    ev_end = ts + timedelta(seconds=dur)
-                    clamped_s = max(ts, start)
-                    clamped_e = min(ev_end, end)
-                    if clamped_e <= clamped_s:
-                        continue
+                for clamped_s, clamped_e, data in _spans(self._fetch_events(bucket_id, start, end), start, end):
                     window_coverage_raw.append((clamped_s, clamped_e))
+                    raw_app = data.get("app") or "unknown"
+                    if raw_app in _AWAY_APPS:
+                        continue
+                    raw_title = data.get("title") or ""
+                    title = strip_browser_suffix(raw_app, raw_title)
                     pieces = (
                         _clip_to_intervals(clamped_s, clamped_e, active_intervals)
                         if active_intervals is not None
                         else [(clamped_s, clamped_e)]
                     )
-                    data = ev.get("data") or {}
-                    raw_app = data.get("app") or "unknown"
-                    raw_title = data.get("title") or ""
-                    clean_title, site_label = normalize_title(raw_app, raw_title)
                     for ps, pe in pieces:
-                        piece_secs = (pe - ps).total_seconds()
-                        meta = {
-                            "app": raw_app,
-                            "title": clean_title,
-                            "raw_title": raw_title,
-                            "site": site_label,
-                            "bucket": bucket_id,
-                        }
-                        fts_text = f"{raw_app} {clean_title}".strip() if clean_title and piece_secs >= _FTS_MIN_SECS else ""
+                        url = _match_url(raw_title, ps, pe, web_events) if raw_app in BROWSERS else None
+                        meta = {"app": raw_app, "title": title, "raw_title": raw_title, "bucket": bucket_id}
+                        if url:
+                            meta["url"] = url
+                        long_enough = (pe - ps).total_seconds() >= _FTS_MIN_SECS
                         raw_events.append({
                             "start": ps,
                             "end": pe,
                             "kind": "window",
-                            "identifier": raw_app,
+                            "identifier": identify(raw_app, title, url),
                             "metadata": meta,
-                            "fts_text": fts_text,
+                            "fts_text": f"{raw_app} {title}".strip() if title and long_enough else "",
                         })
             except Exception as exc:
                 had_error = True
@@ -154,19 +186,27 @@ class ActivityWatchSource:
         observed: list[tuple[datetime, datetime]] = []
         try:
             for bucket_id in afk_buckets:
-                for ev in self._fetch_events(bucket_id, start, end):
-                    ts = parse_utc(ev["timestamp"])
-                    dur = float(ev.get("duration") or 0.0)
-                    if dur <= 0:
-                        continue
-                    ev_end = ts + timedelta(seconds=dur)
-                    lo, hi = max(ts, start), min(ev_end, end)
-                    if hi <= lo:
-                        continue
+                for lo, hi, data in _spans(self._fetch_events(bucket_id, start, end), start, end):
                     observed.append((lo, hi))
-                    if (ev.get("data") or {}).get("status") == "not-afk":
+                    if data.get("status") == "not-afk":
                         active.append((lo, hi))
         except Exception as exc:
             log.error("Error fetching AFK buckets: %s", exc)
             return None, None
         return merge_intervals(active), merge_intervals(observed, _COVERAGE_GAP_SECS)
+
+    def _web_events(
+        self,
+        web_buckets: list[str],
+        start: datetime,
+        end: datetime,
+    ) -> list[tuple[datetime, datetime, str, str]]:
+        out: list[tuple[datetime, datetime, str, str]] = []
+        for bucket_id in web_buckets:
+            try:
+                for lo, hi, data in _spans(self._fetch_events(bucket_id, start, end), start, end):
+                    if data.get("url"):
+                        out.append((lo, hi, data.get("title") or "", data["url"]))
+            except Exception as exc:
+                log.error("Error fetching ActivityWatch web bucket %s: %s", bucket_id, exc)
+        return out

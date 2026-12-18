@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from blackbox.db import replace_window
 from blackbox.subjects import ensure_subject, upsert_alias
 from blackbox.activities import rebuild_day_activities
+from blackbox.pipeline import Pipeline
 from blackbox.tz import UTC
 
 
@@ -65,3 +66,53 @@ def test_sleep_crossing_4am_boundary_stays_one_activity(db_conn, test_config):
     assert len(day1) == 1
     assert day1[0]["focused_secs"] == 27000.0
     assert len(day2) == 0
+
+
+class _RecordingLLM:
+    def __init__(self, conn):
+        self.conn = conn
+        self.activities_when_classifying: list[int] = []
+
+    def classify_identifier(self, identifier, sources, sample_titles, existing_subjects):
+        self.activities_when_classifying.append(self.conn.execute("SELECT COUNT(*) FROM activities").fetchone()[0])
+        return {"name": "VS Code", "type": "app", "category": "coding", "confidence": 0.9}
+
+    def title_activity(self, context):
+        return "Editing db.py"
+
+
+def test_activities_exist_before_slow_llm_resolution_and_titles_survive_rebuilds(db_conn, test_config):
+    t0 = datetime(2026, 7, 1, 15, 0, tzinfo=UTC)
+    replace_window(
+        db_conn, "activitywatch", t0, t0 + timedelta(hours=1),
+        [{"start": t0, "end": t0 + timedelta(minutes=40), "kind": "window", "identifier": "Code.exe", "metadata": {"title": "db.py"}}],
+        [(t0, t0 + timedelta(hours=1))], test_config.tz, 4,
+    )
+    llm = _RecordingLLM(db_conn)
+    pipeline = Pipeline(test_config, llm=llm)
+
+    pipeline.build_days(["2026-07-01"])
+    assert llm.activities_when_classifying == [1]
+    row = db_conn.execute("SELECT main_subject, title, title_source FROM v_activities").fetchone()
+    assert (row["main_subject"], row["title"], row["title_source"]) == ("VS Code", "Editing db.py", "llm")
+
+    llm.title_activity = lambda context: (_ for _ in ()).throw(AssertionError("unchanged activity was re-titled"))
+    pipeline.build_days(["2026-07-01"])
+    assert db_conn.execute("SELECT title FROM activities").fetchone()["title"] == "Editing db.py"
+
+
+def test_a_day_ingested_but_never_built_is_built_on_the_next_pass(db_conn, test_config, monkeypatch):
+    t0 = datetime(2026, 7, 1, 15, 0, tzinfo=UTC)
+    replace_window(
+        db_conn, "activitywatch", t0, t0 + timedelta(hours=1),
+        [{"start": t0, "end": t0 + timedelta(minutes=40), "kind": "window", "identifier": "Code.exe", "metadata": {}}],
+        [(t0, t0 + timedelta(hours=1))], test_config.tz, 4,
+    )
+    assert db_conn.execute("SELECT logical_day FROM stale_days").fetchall()[0][0] == "2026-07-01"
+
+    pipeline = Pipeline(test_config, llm=_RecordingLLM(db_conn))
+    monkeypatch.setattr(pipeline, "_build_sources", lambda only=None: [])
+    pipeline.run_incremental()
+
+    assert db_conn.execute("SELECT COUNT(*) FROM activities WHERE logical_day = '2026-07-01'").fetchone()[0] == 1
+    assert db_conn.execute("SELECT COUNT(*) FROM stale_days").fetchone()[0] == 0

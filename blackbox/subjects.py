@@ -3,6 +3,7 @@ import json
 import sqlite3
 
 from .tz import UTC, format_utc
+from .sources.activitywatch import BROWSERS
 
 BUILTIN_IDENTIFIERS: dict[str, tuple[str, str, str]] = {
     "apple_health_sleep": ("Sleep", "sleep", "sleep"),
@@ -17,6 +18,16 @@ BUILTIN_IDENTIFIERS: dict[str, tuple[str, str, str]] = {
     "apple_health_daylight": ("Time in Daylight", "health", "health"),
     "apple_health_respiratory_rate": ("Respiratory Rate", "health", "health"),
 }
+
+WINDOWS_SHELL = frozenset({
+    "explorer.exe",
+    "SearchHost.exe",
+    "ShellHost.exe",
+    "ShellExperienceHost.exe",
+    "StartMenuExperienceHost.exe",
+    "SystemSettings.exe",
+    "SnippingTool.exe",
+})
 
 
 def _now_utc() -> str:
@@ -67,23 +78,27 @@ def _deterministic_classification(identifier: str, sources: set[str], kinds: set
         return BUILTIN_IDENTIFIERS[identifier]
     if "workout" in kinds:
         return (identifier, "workout", "health")
-    if "interaction" in kinds or sources == {"iphone_social"}:
+    if identifier in WINDOWS_SHELL:
+        return ("Windows", "app", "system")
+    if identifier in BROWSERS:
+        return (BROWSERS[identifier], "app", "browsing")
+    if {"message", "call", "email"} & kinds or sources == {"iphone_social"}:
         return (identifier, "contact", "communication")
     if {"commit", "ai_session"} & kinds:
         return (identifier, "project", "coding")
     return None
 
 
-def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, limit: int = 25) -> int:
+def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, on_batch=None, batch_size: int = 20) -> int:
     unseen_rows = conn.execute(
         """
-        SELECT DISTINCT e.identifier
+        SELECT e.identifier
         FROM events e
         LEFT JOIN aliases a ON a.identifier = e.identifier
         WHERE a.identifier IS NULL
-        LIMIT ?
-        """,
-        (limit,),
+        GROUP BY e.identifier
+        ORDER BY SUM(julianday(e.end) - julianday(e.start)) DESC, COUNT(*) DESC
+        """
     ).fetchall()
     if not unseen_rows:
         return 0
@@ -121,7 +136,7 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, limit: int = 
                 meta = json.loads(s["metadata"] or "{}")
             except json.JSONDecodeError:
                 meta = {}
-            title = meta.get("title") or meta.get("message") or meta.get("summary") or ""
+            title = meta.get("raw_title") or meta.get("title") or meta.get("message") or meta.get("summary") or ""
             if title and title not in sample_titles:
                 sample_titles.append(str(title)[:120])
 
@@ -129,6 +144,9 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, limit: int = 
         if not proposal:
             continue
 
+        existing = next((e for e in existing_subjects if e["name"].casefold() == proposal["name"].casefold()), None)
+        if existing:
+            proposal["name"] = existing["name"]
         with conn:
             subject_id = ensure_subject(conn, proposal["name"], proposal["type"], proposal["category"])
             upsert_alias(
@@ -146,6 +164,8 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, limit: int = 
                     "category": proposal["category"],
                 })
         resolved += 1
+        if on_batch and resolved % batch_size == 0:
+            on_batch()
 
     return resolved
 

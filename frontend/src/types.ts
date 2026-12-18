@@ -23,7 +23,9 @@ export interface DayRow {
   exercise_min: number | null;
   daylight_min: number | null;
   workouts: number | null;
-  social_events: number | null;
+  messages: number | null;
+  calls: number | null;
+  emails: number | null;
   aw_covered_hours: number;
   git_covered_hours: number;
   claude_code_covered_hours: number;
@@ -78,10 +80,12 @@ export interface CategoryTotal {
   total_secs: number;
 }
 
-export interface FilterSubject {
-  subject_id: number;
-  subject: string;
-  category: string;
+export interface SleepStageRow {
+  logical_day: string;
+  start_local: string;
+  end_local: string;
+  duration_secs: number;
+  stage: string;
 }
 
 export interface DashboardResponse {
@@ -92,7 +96,7 @@ export interface DashboardResponse {
   coverage: CoverageRow[];
   subject_totals: SubjectTotal[];
   category_totals: CategoryTotal[];
-  filter_subjects: FilterSubject[];
+  sleep_stages: SleepStageRow[];
 }
 
 export interface EventRow {

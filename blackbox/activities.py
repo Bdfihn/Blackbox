@@ -217,7 +217,7 @@ def _finalize_screen_activity(
     overlapping_count = sum(
         1
         for ev in all_day_events
-        if ev["kind"] in ("window", "commit", "ai_session", "interaction")
+        if ev["kind"] in ("window", "commit", "ai_session", "message", "call")
         and ev["start_dt"] < act_end
         and ev["end_dt"] >= act_start
     )
@@ -384,25 +384,26 @@ def rebuild_day_activities(
 
     all_acts = sorted(sleep_acts + workout_acts + activity_acts, key=lambda s: s["start_dt"])
 
-    existing_user_titles = conn.execute(
+    existing_titles = conn.execute(
         """
-        SELECT start, main_subject_id, title
+        SELECT start, end, main_subject_id, title, title_source
         FROM activities
-        WHERE logical_day = ? AND title_source = 'user'
+        WHERE logical_day = ? AND title_source IN ('user', 'llm')
         """,
         (day_str,),
     ).fetchall()
 
     for act in all_acts:
-        act_start_dt = act["start_dt"]
-        for ex in existing_user_titles:
-            ex_dt = parse_utc(ex["start"])
-            if (
-                abs((act_start_dt - ex_dt).total_seconds()) <= 60.0
-                and ex["main_subject_id"] == act["main_subject_id"]
-            ):
+        for ex in existing_titles:
+            if ex["main_subject_id"] != act["main_subject_id"]:
+                continue
+            if ex["title_source"] == "user":
+                kept = abs((act["start_dt"] - parse_utc(ex["start"])).total_seconds()) <= 60.0
+            else:
+                kept = ex["start"] == format_utc(act["start_dt"]) and ex["end"] == format_utc(act["end_dt"])
+            if kept:
                 act["title"] = ex["title"]
-                act["title_source"] = "user"
+                act["title_source"] = ex["title_source"]
                 break
 
     with conn:

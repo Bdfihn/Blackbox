@@ -101,16 +101,25 @@ class Pipeline:
     def build_days(self, days: list[str]) -> list[int]:
         if not days:
             return []
-        activity_ids: list[int] = []
+        ordered = sorted(set(days))
         with self._write_lock:
             conn = connect_rw(self._cfg.db_path)
             try:
-                resolve_unseen_identifiers(conn, self._llm)
-                for day_str in sorted(set(days)):
-                    activity_ids += rebuild_day_activities(conn, day_str, self._cfg.tz, self._cfg.day_boundary_hour)
+                activity_ids = self._rebuild(conn, ordered)
+                if resolve_unseen_identifiers(conn, self._llm, on_batch=lambda: self._rebuild(conn, ordered)):
+                    activity_ids = self._rebuild(conn, ordered)
+                for day_str in ordered:
                     title_pending_activities(conn, self._llm, day_str=day_str)
+                with conn:
+                    conn.executemany("DELETE FROM stale_days WHERE logical_day = ?", [(d,) for d in ordered])
             finally:
                 conn.close()
+        return activity_ids
+
+    def _rebuild(self, conn, days: list[str]) -> list[int]:
+        activity_ids: list[int] = []
+        for day_str in days:
+            activity_ids += rebuild_day_activities(conn, day_str, self._cfg.tz, self._cfg.day_boundary_hour)
         return activity_ids
 
     def ingest_day(self, day_str: str) -> list[str]:
@@ -150,7 +159,12 @@ class Pipeline:
             for d in self.ingest_window(src, win_start, now_utc):
                 touched.add(d)
 
-        self.build_days(sorted(touched))
+        conn = connect_rw(self._cfg.db_path)
+        try:
+            stale = [r["logical_day"] for r in conn.execute("SELECT logical_day FROM stale_days")]
+        finally:
+            conn.close()
+        self.build_days(stale)
         return sorted(touched)
 
 

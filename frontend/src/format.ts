@@ -7,6 +7,7 @@ export const CATEGORY_COLORS: Record<string, string> = {
   productivity: "#22c55e",
   health: "#f97316",
   sleep: "#6366f1",
+  system: "#78716c",
   other: "#64748b",
   uncategorized: "#475569",
 };
@@ -20,12 +21,14 @@ export const CATEGORIES = [
   "productivity",
   "health",
   "sleep",
+  "system",
   "other",
 ];
 
 export const SUBJECT_TYPES = [
   "app",
   "game",
+  "site",
   "browser",
   "project",
   "workout",

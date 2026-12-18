@@ -24,8 +24,8 @@ _EFFORT_TYPE = 286
 
 _SLEEP_STAGE_MAP = {
     0: ("sleep_in_bed", "in_bed"),
-    1: ("sleep_awake", "awake"),
-    2: ("sleep", "asleep"),
+    1: ("sleep", "asleep"),
+    2: ("sleep_awake", "awake"),
     3: ("sleep", "core"),
     4: ("sleep", "deep"),
     5: ("sleep", "rem"),

@@ -15,7 +15,6 @@ export class DashboardView {
   private startDay: string;
   private endDay: string;
   private category = "";
-  private subjectId: number | null = null;
   private zoomDomain: [number, number] = [0, 24];
   private tooltipEl: HTMLElement;
   private lastData: DashboardResponse | null = null;
@@ -83,18 +82,8 @@ export class DashboardView {
             .join("")}
         </select>
 
-        <select id="filter-subject">
-          <option value="">All subjects</option>
-          ${(this.lastData?.filter_subjects ?? [])
-            .map(
-              (e) =>
-                `<option value="${e.subject_id}" ${this.subjectId === e.subject_id ? "selected" : ""}>${e.subject}</option>`
-            )
-            .join("")}
-        </select>
-
         ${
-          this.category || this.subjectId != null
+          this.category
             ? `<button class="btn" id="clear-filters">Clear filters</button>`
             : ""
         }
@@ -107,12 +96,6 @@ export class DashboardView {
           <div>
             <div class="card-title">Activity Timeline</div>
             <div class="card-sub" id="timeline-sub">${formatOffsetTick(0, this.health.day_boundary_hour)} to ${formatOffsetTick(0, this.health.day_boundary_hour)} · Shift/Ctrl+Scroll to zoom · Click an activity to inspect or retitle</div>
-          </div>
-          <div class="btn-group">
-            <button data-zoom="0,24">24h</button>
-            <button data-zoom="0,8">04–12</button>
-            <button data-zoom="8,16">12–20</button>
-            <button data-zoom="16,24">20–04</button>
           </div>
         </div>
         <div id="timeline-plot" class="plot-wrap"></div>
@@ -130,7 +113,6 @@ export class DashboardView {
         <div class="card">
           <div class="card-header">
             <div class="card-title">Totals by Subject</div>
-            <div class="card-sub">Click a bar to filter</div>
           </div>
           <div id="subject-chart" class="plot-wrap"></div>
         </div>
@@ -139,7 +121,6 @@ export class DashboardView {
       <div class="card">
         <div class="card-header">
           <div class="card-title">Sleep &amp; Health</div>
-          <div class="card-sub">Null on uncovered days · never zero-filled</div>
         </div>
         <div id="sleep-panel"></div>
       </div>
@@ -172,25 +153,10 @@ export class DashboardView {
       void this.load();
     });
 
-    this.root.querySelector("#filter-subject")?.addEventListener("change", (ev) => {
-      const val = (ev.target as HTMLSelectElement).value;
-      this.subjectId = val ? Number(val) : null;
-      void this.load();
-    });
-
     this.root.querySelector("#clear-filters")?.addEventListener("click", () => {
       this.category = "";
-      this.subjectId = null;
       this.renderShell();
       void this.load();
-    });
-
-    this.root.querySelectorAll("[data-zoom]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const [a, b] = (btn.getAttribute("data-zoom") || "0,24").split(",").map(Number);
-        this.zoomDomain = [a, b];
-        this.renderCharts();
-      });
     });
   }
 
@@ -199,20 +165,8 @@ export class DashboardView {
       start: this.startDay,
       end: this.endDay,
       category: this.category || undefined,
-      subject_id: this.subjectId,
     });
     this.lastData = data;
-    const subjectSelect = this.root.querySelector("#filter-subject") as HTMLSelectElement | null;
-    if (subjectSelect) {
-      subjectSelect.innerHTML =
-        `<option value="">All subjects</option>` +
-        data.filter_subjects
-          .map(
-            (e) =>
-              `<option value="${e.subject_id}" ${this.subjectId === e.subject_id ? "selected" : ""}>${e.subject}</option>`
-          )
-          .join("");
-    }
     this.renderKpis(data);
     this.renderCharts();
   }
@@ -320,16 +274,12 @@ export class DashboardView {
 
     const subjectEl = this.root.querySelector("#subject-chart") as HTMLElement | null;
     if (subjectEl) {
-      renderSubjectChart(subjectEl, this.lastData.subject_totals, this.subjectId, (id) => {
-        this.subjectId = id;
-        this.renderShell();
-        void this.load();
-      });
+      renderSubjectChart(subjectEl, this.lastData.subject_totals);
     }
 
     const sleepEl = this.root.querySelector("#sleep-panel") as HTMLElement | null;
     if (sleepEl) {
-      renderSleepPanel(sleepEl, this.lastData.days);
+      renderSleepPanel(sleepEl, this.lastData.days, this.lastData.sleep_stages);
     }
   }
 }

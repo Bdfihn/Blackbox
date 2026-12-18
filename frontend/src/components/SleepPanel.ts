@@ -1,8 +1,144 @@
 import * as Plot from "@observablehq/plot";
 import { formatDuration } from "../format";
-import type { DayRow } from "../types";
+import type { DayRow, SleepStageRow } from "../types";
 
-export function renderSleepPanel(container: HTMLElement, days: DayRow[]): void {
+const STAGES = ["Awake", "REM", "Core", "Deep"] as const;
+type Stage = (typeof STAGES)[number];
+
+const STAGE_COLORS: Record<Stage, string> = {
+  Awake: "#f0714e",
+  REM: "#93c5fd",
+  Core: "#3b82f6",
+  Deep: "#4338ca",
+};
+
+const STAGE_OF: Record<string, Stage> = {
+  awake: "Awake",
+  rem: "REM",
+  core: "Core",
+  asleep: "Core",
+  deep: "Deep",
+};
+
+interface Segment {
+  night: string;
+  stage: Stage;
+  level: number;
+  x1: number;
+  x2: number;
+  startLocal: string;
+  endLocal: string;
+  secs: number;
+}
+
+function hoursSinceNoon(night: string, local: string): number {
+  const dayOffset = (Date.parse(local.slice(0, 10)) - Date.parse(night)) / 86_400_000;
+  const [hh, mm, ss] = local.slice(11, 19).split(":").map(Number);
+  return dayOffset * 24 + hh + mm / 60 + ss / 3600 - 12;
+}
+
+function clockTick(x: number): string {
+  const h = (((Math.round(x) + 12) % 24) + 24) % 24;
+  return `${String(h).padStart(2, "0")}:00`;
+}
+
+function toSegments(rows: SleepStageRow[]): Segment[] {
+  return rows.map((r) => {
+    const stage = STAGE_OF[r.stage] ?? "Core";
+    return {
+      night: r.logical_day,
+      stage,
+      level: STAGES.length - 1 - STAGES.indexOf(stage),
+      x1: hoursSinceNoon(r.logical_day, r.start_local),
+      x2: hoursSinceNoon(r.logical_day, r.end_local),
+      startLocal: r.start_local.slice(11, 16),
+      endLocal: r.end_local.slice(11, 16),
+      secs: r.duration_secs,
+    };
+  });
+}
+
+function stageLegend(segments: Segment[], nights: number): HTMLElement {
+  const totals = new Map<Stage, number>(STAGES.map((s) => [s, 0]));
+  for (const s of segments) totals.set(s.stage, (totals.get(s.stage) ?? 0) + s.secs);
+  const all = [...totals.values()].reduce((a, b) => a + b, 0) || 1;
+  const el = document.createElement("div");
+  el.className = "stage-legend";
+  el.innerHTML = STAGES.map((stage) => {
+    const secs = (totals.get(stage) ?? 0) / nights;
+    return `
+      <div class="stage-legend-row">
+        <span class="legend-dot" style="background:${STAGE_COLORS[stage]}"></span>
+        <span class="stage-name">${stage}</span>
+        <span class="stage-value">${formatDuration(secs)}</span>
+        <span class="stage-pct">${Math.round((100 * (totals.get(stage) ?? 0)) / all)}%</span>
+      </div>`;
+  }).join("");
+  return el;
+}
+
+function xDomain(segments: Segment[]): [number, number] {
+  const lo = Math.floor(Math.min(...segments.map((s) => s.x1)));
+  const hi = Math.ceil(Math.max(...segments.map((s) => s.x2)));
+  return [lo, hi];
+}
+
+function stageTip(s: Segment): string {
+  return `${s.stage}\n${s.startLocal}–${s.endLocal} · ${formatDuration(s.secs)}`;
+}
+
+function hypnogram(segments: Segment[], width: number): Element {
+  const ordered = [...segments].sort((a, b) => a.x1 - b.x1);
+  const transitions = ordered.slice(1).map((s, i) => ({ x: s.x1, y1: ordered[i].level, y2: s.level }));
+  return Plot.plot({
+    width,
+    height: 200,
+    marginLeft: 56,
+    marginBottom: 30,
+    x: { domain: xDomain(segments), tickFormat: clockTick, ticks: 8, label: null },
+    y: {
+      domain: [-0.5, STAGES.length - 0.5],
+      ticks: STAGES.map((_, i) => i),
+      tickFormat: (i: number) => STAGES[STAGES.length - 1 - i],
+      label: null,
+      tickSize: 0,
+    },
+    marks: [
+      Plot.ruleX(transitions, { x: "x", y1: "y1", y2: "y2", stroke: "#3a4150", strokeWidth: 1 }),
+      Plot.rectY(ordered, {
+        x1: "x1",
+        x2: "x2",
+        y1: (d: Segment) => d.level - 0.32,
+        y2: (d: Segment) => d.level + 0.32,
+        fill: (d: Segment) => STAGE_COLORS[d.stage],
+        rx: 3,
+        title: stageTip,
+      }),
+    ],
+  });
+}
+
+function nightRows(segments: Segment[], nights: string[], width: number): Element {
+  return Plot.plot({
+    width,
+    height: Math.max(120, nights.length * 26 + 40),
+    marginLeft: 84,
+    marginBottom: 30,
+    x: { domain: xDomain(segments), tickFormat: clockTick, ticks: 10, label: null, grid: true },
+    y: { domain: nights, label: null, tickSize: 0, padding: 0.3 },
+    marks: [
+      Plot.barX(segments, {
+        x1: "x1",
+        x2: "x2",
+        y: "night",
+        fill: (d: Segment) => STAGE_COLORS[d.stage],
+        title: stageTip,
+      }),
+    ],
+  });
+}
+
+export function renderSleepPanel(container: HTMLElement, days: DayRow[], stages: SleepStageRow[]): void {
   container.innerHTML = "";
   const coveredDays = days.filter((d) => d.iphone_health_covered_hours > 0);
   if (!coveredDays.length) {
@@ -10,22 +146,15 @@ export function renderSleepPanel(container: HTMLElement, days: DayRow[]): void {
     return;
   }
 
+  const avg = (vals: Array<number | null>) => {
+    const present = vals.filter((v): v is number => v != null);
+    return present.length ? present.reduce((a, b) => a + b, 0) / present.length : null;
+  };
   const sleepDays = coveredDays.filter((d) => d.sleep_secs != null && d.sleep_secs > 0);
-  const avgSleep = sleepDays.length
-    ? sleepDays.reduce((acc, d) => acc + (d.sleep_secs ?? 0), 0) / sleepDays.length
-    : null;
-  const hrvDays = coveredDays.filter((d) => d.hrv_ms != null);
-  const avgHrv = hrvDays.length
-    ? Math.round(hrvDays.reduce((acc, d) => acc + (d.hrv_ms ?? 0), 0) / hrvDays.length)
-    : null;
-  const rhrDays = coveredDays.filter((d) => d.resting_hr != null);
-  const avgRhr = rhrDays.length
-    ? Math.round(rhrDays.reduce((acc, d) => acc + (d.resting_hr ?? 0), 0) / rhrDays.length)
-    : null;
-  const stepDays = coveredDays.filter((d) => d.steps != null);
-  const avgSteps = stepDays.length
-    ? Math.round(stepDays.reduce((acc, d) => acc + (d.steps ?? 0), 0) / stepDays.length)
-    : null;
+  const avgSleep = avg(sleepDays.map((d) => d.sleep_secs));
+  const avgRhr = avg(coveredDays.map((d) => d.resting_hr));
+  const avgHrv = avg(coveredDays.map((d) => d.hrv_ms));
+  const avgSteps = avg(coveredDays.map((d) => d.steps));
 
   const summary = document.createElement("div");
   summary.className = "kpi-grid";
@@ -37,62 +166,30 @@ export function renderSleepPanel(container: HTMLElement, days: DayRow[]): void {
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Avg Resting HR</div>
-      <div class="kpi-value">${avgRhr != null ? `${avgRhr} bpm` : "—"}</div>
+      <div class="kpi-value">${avgRhr != null ? `${Math.round(avgRhr)} bpm` : "—"}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Avg HRV</div>
-      <div class="kpi-value">${avgHrv != null ? `${avgHrv} ms` : "—"}</div>
+      <div class="kpi-value">${avgHrv != null ? `${Math.round(avgHrv)} ms` : "—"}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Avg Steps</div>
-      <div class="kpi-value">${avgSteps != null ? avgSteps.toLocaleString() : "—"}</div>
+      <div class="kpi-value">${avgSteps != null ? Math.round(avgSteps).toLocaleString() : "—"}</div>
     </div>
   `;
   container.appendChild(summary);
 
-  const stageRows: Array<{ day: string; stage: string; hours: number }> = [];
-  for (const d of days) {
-    if (d.sleep_secs == null) continue;
-    const deep = (d.sleep_deep_secs ?? 0) / 3600;
-    const rem = (d.sleep_rem_secs ?? 0) / 3600;
-    const core = (d.sleep_core_secs ?? 0) / 3600;
-    const total = d.sleep_secs / 3600;
-    if (deep + rem + core > 0) {
-      if (deep > 0) stageRows.push({ day: d.logical_day, stage: "Deep", hours: Number(deep.toFixed(2)) });
-      if (rem > 0) stageRows.push({ day: d.logical_day, stage: "REM", hours: Number(rem.toFixed(2)) });
-      if (core > 0) stageRows.push({ day: d.logical_day, stage: "Core", hours: Number(core.toFixed(2)) });
-    } else if (total > 0) {
-      stageRows.push({ day: d.logical_day, stage: "Sleep", hours: Number(total.toFixed(2)) });
-    }
-  }
+  const segments = toSegments(stages);
+  if (!segments.length) return;
+  const nights = [...new Set(segments.map((s) => s.night))].sort();
+  const width = Math.max(400, container.clientWidth || 720);
 
-  if (!stageRows.length) return;
-
-  const plot = Plot.plot({
-    width: Math.max(400, container.clientWidth || 720),
-    height: 220,
-    marginLeft: 44,
-    marginBottom: 34,
-    x: { label: null, domain: days.map((d) => d.logical_day), tickFormat: (d) => String(d).slice(5) },
-    y: { label: "Hours", grid: true },
-    color: {
-      domain: ["Deep", "REM", "Core", "Sleep"],
-      range: ["#4338ca", "#6366f1", "#818cf8", "#6366f1"],
-      legend: true,
-    },
-    marks: [
-      Plot.barY(stageRows, {
-        x: "day",
-        y: "hours",
-        fill: "stage",
-        tip: true,
-      }),
-      Plot.ruleY([8], { stroke: "#475569", strokeDasharray: "4,4" }),
-    ],
-  });
-
+  const body = document.createElement("div");
+  body.className = "sleep-body";
   const wrap = document.createElement("div");
   wrap.className = "plot-wrap";
-  wrap.appendChild(plot);
-  container.appendChild(wrap);
+  wrap.appendChild(nights.length === 1 ? hypnogram(segments, width - 240) : nightRows(segments, nights, width - 240));
+  body.appendChild(wrap);
+  body.appendChild(stageLegend(segments, nights.length));
+  container.appendChild(body);
 }

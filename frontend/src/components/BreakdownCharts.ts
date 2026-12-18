@@ -2,6 +2,72 @@ import * as Plot from "@observablehq/plot";
 import { CATEGORY_COLORS, formatDuration } from "../format";
 import type { CategoryTotal, SubjectTotal } from "../types";
 
+const TICK_GAP = 14;
+
+interface LabelFit {
+  margin: number;
+  format: (label: string) => string;
+}
+
+function fitLabels(container: HTMLElement, labels: string[], width: number): LabelFit {
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return { margin: 140, format: (s) => s };
+  ctx.font = `11px ${getComputedStyle(container).fontFamily}`;
+  const widest = Math.max(0, ...labels.map((l) => ctx.measureText(l).width));
+  const margin = Math.min(Math.round(width * 0.4), Math.ceil(widest) + TICK_GAP);
+  const room = margin - TICK_GAP;
+  const format = (label: string) => {
+    if (ctx.measureText(label).width <= room) return label;
+    let cut = label;
+    while (cut.length > 1 && ctx.measureText(`${cut}…`).width > room) cut = cut.slice(0, -1);
+    return `${cut.trimEnd()}…`;
+  };
+  return { margin, format };
+}
+
+function hoursBarChart<T extends { key: string; category: string; hours: number; label: string }>(
+  container: HTMLElement,
+  data: T[],
+  rowHeight: number,
+  fillOpacity?: (d: T) => number
+): SVGSVGElement | HTMLElement {
+  const width = Math.max(320, container.clientWidth || 440);
+  const fit = fitLabels(container, data.map((d) => d.key), width);
+  return Plot.plot({
+    width,
+    height: Math.max(120, data.length * rowHeight + 30),
+    marginLeft: fit.margin,
+    marginRight: 52,
+    marginTop: 6,
+    marginBottom: 24,
+    style: { fontSize: "11px" },
+    x: { label: "Hours", labelArrow: "none", grid: true },
+    y: { label: null, domain: data.map((d) => d.key), tickFormat: fit.format },
+    color: {
+      domain: Object.keys(CATEGORY_COLORS),
+      range: Object.values(CATEGORY_COLORS),
+    },
+    marks: [
+      Plot.barX(data, {
+        x: "hours",
+        y: "key",
+        fill: "category",
+        fillOpacity: fillOpacity ?? 1,
+        rx: 3,
+        title: (d: T) => `${d.key}\n${d.label}`,
+      }),
+      Plot.text(data, {
+        x: "hours",
+        y: "key",
+        text: "label",
+        dx: 6,
+        textAnchor: "start",
+        fill: "#cbd5e1",
+      }),
+    ],
+  });
+}
+
 export function renderCategoryChart(
   container: HTMLElement,
   totals: CategoryTotal[],
@@ -15,43 +81,15 @@ export function renderCategoryChart(
   }
 
   const data = totals.map((t) => ({
+    key: t.category,
     category: t.category,
     hours: Number((t.total_secs / 3600).toFixed(2)),
     label: formatDuration(t.total_secs),
   }));
 
-  const plot = Plot.plot({
-    width: Math.max(320, container.clientWidth || 440),
-    height: Math.max(120, data.length * 28 + 30),
-    marginLeft: 100,
-    marginRight: 52,
-    marginTop: 6,
-    marginBottom: 24,
-    x: { label: "Hours", grid: true },
-    y: { label: null, domain: data.map((d) => d.category) },
-    color: {
-      domain: Object.keys(CATEGORY_COLORS),
-      range: Object.values(CATEGORY_COLORS),
-    },
-    marks: [
-      Plot.barX(data, {
-        x: "hours",
-        y: "category",
-        fill: "category",
-        fillOpacity: (d) => (!selectedCategory || d.category === selectedCategory ? 1 : 0.3),
-        rx: 3,
-      }),
-      Plot.text(data, {
-        x: "hours",
-        y: "category",
-        text: "label",
-        dx: 6,
-        textAnchor: "start",
-        fill: "#cbd5e1",
-        fontSize: 11,
-      }),
-    ],
-  });
+  const plot = hoursBarChart(container, data, 28, (d) =>
+    !selectedCategory || d.category === selectedCategory ? 1 : 0.3
+  );
 
   plot.querySelectorAll('g[aria-label="bar"] rect').forEach((rect, idx) => {
     const item = data[idx];
@@ -65,12 +103,7 @@ export function renderCategoryChart(
   container.appendChild(plot);
 }
 
-export function renderSubjectChart(
-  container: HTMLElement,
-  totals: SubjectTotal[],
-  selectedSubjectId: number | null,
-  onSelectSubject: (subjectId: number | null) => void
-): void {
+export function renderSubjectChart(container: HTMLElement, totals: SubjectTotal[]): void {
   container.innerHTML = "";
   const top = totals.slice(0, 12);
   if (!top.length) {
@@ -79,54 +112,11 @@ export function renderSubjectChart(
   }
 
   const data = top.map((t) => ({
-    subjectId: t.subject_id,
-    name: t.subject,
+    key: t.subject,
     category: t.category,
     hours: Number((t.total_secs / 3600).toFixed(2)),
     label: formatDuration(t.total_secs),
   }));
 
-  const plot = Plot.plot({
-    width: Math.max(320, container.clientWidth || 440),
-    height: Math.max(120, data.length * 26 + 30),
-    marginLeft: 130,
-    marginRight: 52,
-    marginTop: 6,
-    marginBottom: 24,
-    x: { label: "Hours", grid: true },
-    y: { label: null, domain: data.map((d) => d.name) },
-    color: {
-      domain: Object.keys(CATEGORY_COLORS),
-      range: Object.values(CATEGORY_COLORS),
-    },
-    marks: [
-      Plot.barX(data, {
-        x: "hours",
-        y: "name",
-        fill: "category",
-        fillOpacity: (d) => (selectedSubjectId == null || d.subjectId === selectedSubjectId ? 1 : 0.3),
-        rx: 3,
-      }),
-      Plot.text(data, {
-        x: "hours",
-        y: "name",
-        text: "label",
-        dx: 6,
-        textAnchor: "start",
-        fill: "#cbd5e1",
-        fontSize: 11,
-      }),
-    ],
-  });
-
-  plot.querySelectorAll('g[aria-label="bar"] rect').forEach((rect, idx) => {
-    const item = data[idx];
-    if (!item || item.subjectId == null) return;
-    (rect as SVGRectElement).style.cursor = "pointer";
-    rect.addEventListener("click", () => {
-      onSelectSubject(selectedSubjectId === item.subjectId ? null : item.subjectId);
-    });
-  });
-
-  container.appendChild(plot);
+  container.appendChild(hoursBarChart(container, data, 26));
 }

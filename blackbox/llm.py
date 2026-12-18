@@ -8,7 +8,7 @@ from .sources.base import SESSION_SUMMARY_PROMPT, compact_transcript
 
 log = logging.getLogger(__name__)
 
-SUBJECT_TYPES = ("app", "game", "browser", "project", "workout", "contact", "health", "sleep", "other")
+SUBJECT_TYPES = ("app", "game", "site", "browser", "project", "workout", "contact", "health", "sleep", "other")
 CATEGORIES = (
     "coding",
     "gaming",
@@ -18,6 +18,7 @@ CATEGORIES = (
     "productivity",
     "health",
     "sleep",
+    "system",
     "other",
 )
 
@@ -68,17 +69,23 @@ class OllamaGateway:
         sample_titles: list[str],
         existing_subjects: list[dict],
     ) -> dict | None:
-        existing_names = [f"{e['name']} ({e['type']}/{e['category']})" for e in existing_subjects[:80]]
+        existing_names = sorted({e["name"] for e in existing_subjects})[:150]
         prompt = (
-            "Classify this personal activity identifier into a clean human-readable subject.\n"
+            "Name the product, game, website, or app this activity identifier belongs to, as one clean subject.\n"
+            "A subject is the thing itself, never a page, tab, profile, document, or section inside it: every "
+            "launcher, client, and helper process of a game is that game, every page of a website is that website.\n"
             f"Identifier: {identifier}\n"
             f"Observed in sources: {', '.join(sources)}\n"
             f"Sample titles/metadata: {json.dumps(sample_titles[:8], ensure_ascii=False)}\n"
-            f"Existing subjects (reuse an exact name if this is an alias for one): {json.dumps(existing_names, ensure_ascii=False)}\n"
+            f"Existing subjects: {json.dumps(existing_names, ensure_ascii=False)}\n"
+            "If this identifier belongs to one of the existing subjects, return that name exactly.\n"
             "Return JSON with:\n"
-            "- name: clean display name (e.g. 'VS Code' for Code.exe, 'Elden Ring' for eldenring.exe, 'Google Chrome' for chrome.exe)\n"
-            "- type: one of app, game, browser, project, workout, contact, health, sleep, other\n"
-            "- category: one of coding, gaming, browsing, media, communication, productivity, health, sleep, other\n"
+            "- name: the clean display name, with no file extension, build suffix, or type in parentheses "
+            "(e.g. 'VS Code' for Code.exe, 'Elden Ring' for eldenring.exe and its launcher, 'YouTube' for youtube.com). "
+            "Browser tab identifiers come from the page title, so use the sample titles to work out which site they are.\n"
+            "- type: one of " + ", ".join(SUBJECT_TYPES) + ". A website or web app is 'site'.\n"
+            "- category: one of " + ", ".join(CATEGORIES) + ". Categorize a site by what it is used for "
+            "(video sites are media, email and chat are communication, game guides are gaming), not as browsing.\n"
             "- confidence: 0.0 to 1.0"
         )
         try:

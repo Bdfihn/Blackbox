@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from blackbox.sources.activitywatch import ActivityWatchSource, normalize_title
+from blackbox.sources.activitywatch import ActivityWatchSource, identify
 from blackbox.tz import UTC
 
 START = datetime(2026, 7, 1, 4, 0, tzinfo=UTC)
@@ -52,7 +52,39 @@ def test_unreachable_returns_error(monkeypatch):
     assert res.error is True
 
 
-def test_normalize_title():
-    title, label = normalize_title("chrome.exe", "Boss Guide - YouTube - Google Chrome")
-    assert title == "Boss Guide"
-    assert label == "YouTube"
+def test_browser_time_is_attributed_to_the_site_not_the_browser():
+    assert identify("zen.exe", "Boss Guide - YouTube") == "YouTube"
+    assert identify("zen.exe", "(3) YouTube") == "YouTube"
+    assert identify("zen.exe", "Inbox - me@bu.edu - Boston University Mail") == "Boston University Mail"
+    assert identify("chrome.exe", "Ranked run | Kuutar.moe", "https://www.ostguessr.kuutar.moe/ranked") == "ostguessr.kuutar.moe"
+    assert identify("zen.exe", "") == "zen.exe"
+    assert identify("zen.exe", "A long page title without any site name in it") == "zen.exe"
+
+
+def test_java_programs_are_named_from_their_window():
+    assert identify("javaw.exe", "Minecraft* 26.4 - Singleplayer") == "Minecraft"
+    assert identify("javaw.exe", "") == "javaw.exe"
+    assert identify("Code.exe", "db.py - Visual Studio Code") == "Code.exe"
+
+
+def test_browser_window_takes_url_from_matching_web_extension_event(monkeypatch):
+    src = _mock_source(monkeypatch, {
+        "aw-watcher-window_pc": [_ev("2026-07-01T10:00:00Z", 300, app="zen.exe", title="Video - YouTube — Zen Browser")],
+        "aw-watcher-web-firefox_pc": [
+            _ev("2026-07-01T10:00:00Z", 300, url="https://mail.google.com/", title="Inbox"),
+            _ev("2026-07-01T10:01:00Z", 200, url="https://www.youtube.com/watch?v=1", title="Video - YouTube"),
+        ],
+    })
+    res = src.ingest(START, END)
+    assert [e["identifier"] for e in res.events] == ["youtube.com"]
+    assert res.events[0]["metadata"]["title"] == "Video - YouTube"
+    assert res.events[0]["metadata"]["url"] == "https://www.youtube.com/watch?v=1"
+
+
+def test_lock_screen_is_not_active_time(monkeypatch):
+    src = _mock_source(monkeypatch, {
+        "aw-watcher-window_pc": [_ev("2026-07-01T10:00:00Z", 300, app="LockApp.exe", title="Windows Default Lock Screen")],
+    })
+    res = src.ingest(START, END)
+    assert res.events == []
+    assert len(res.coverage) == 1
