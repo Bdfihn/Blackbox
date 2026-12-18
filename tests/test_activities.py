@@ -162,3 +162,23 @@ def test_an_activity_keeps_its_id_when_its_day_is_rebuilt(db_conn, test_config):
             "VALUES ('2026-07-02T15:00:00Z', '2026-07-02T16:00:00Z', '2026-07-02', 'coding', 'Later', 'user')"
         )
     assert ingest(45) == first
+
+
+def test_title_accepts_plain_text_when_the_model_ignores_json(test_config):
+    from blackbox.llm import OllamaGateway
+
+    class _Client:
+        def __init__(self, content):
+            self.content = content
+
+        def chat(self, **kwargs):
+            return {"message": {"content": self.content}}
+
+    gateway = OllamaGateway(test_config)
+    for content, expected in [
+        ('{"title": "League of Legends ranked grind"}', "League of Legends ranked grind"),
+        ("League of Legends client session", "League of Legends client session"),
+        ("", None),
+    ]:
+        gateway._client = _Client(content)
+        assert gateway.title_activity({"main_subject": "League of Legends"}) == expected

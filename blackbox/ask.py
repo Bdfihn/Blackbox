@@ -22,6 +22,7 @@ _MAX_ROWS = 500
 _QUERY_TIMEOUT_SECS = 3.0
 _MAX_TOOL_ROUNDS = 6
 _MAX_HISTORY_TURNS = 6
+_LLM_ROWS = 120
 
 SCHEMA_DOC = """
 SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/end_local, logical_day is YYYY-MM-DD and starts at the day boundary hour given above):
@@ -319,14 +320,14 @@ def _compact_tool_payload_for_llm(tool_name: str, result: dict) -> str:
         secs_cols = [i for i, c in enumerate(result["columns"]) if re.search(r"secs|seconds", c, re.IGNORECASE)]
         rows = [
             [_duration(v) if i in secs_cols and _is_number(v) else v for i, v in enumerate(row)]
-            for row in result["rows"][:40]
+            for row in result["rows"][:_LLM_ROWS]
         ]
         trimmed = {
             "ok": True,
             "columns": [f"{c} (duration)" if i in secs_cols else c for i, c in enumerate(result["columns"])],
             "row_count": result["row_count"],
             "rows": rows,
-            "truncated_for_llm": result["row_count"] > 40,
+            "truncated_for_llm": result["row_count"] > _LLM_ROWS,
         }
         return json.dumps(trimmed, ensure_ascii=False)
     if tool_name == "correlate":
@@ -480,7 +481,7 @@ def stream_ask(cfg: AppConfig, llm_client, question: str, history: list[dict] | 
             messages=messages,
             tools=ASK_TOOLS,
             stream=True,
-            options={"num_ctx": cfg.ollama_num_ctx},
+            options={"num_ctx": cfg.ollama_num_ctx, "temperature": 0.2},
         )
         assistant_content = ""
         for chunk in stream:
@@ -540,7 +541,7 @@ def stream_ask(cfg: AppConfig, llm_client, question: str, history: list[dict] | 
         model=cfg.models.ask,
         messages=messages,
         stream=True,
-        options={"num_ctx": cfg.ollama_num_ctx},
+        options={"num_ctx": cfg.ollama_num_ctx, "temperature": 0.2},
     )
     for chunk in final_stream:
         token = (chunk.get("message") or {}).get("content") or ""

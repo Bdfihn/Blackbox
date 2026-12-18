@@ -107,7 +107,7 @@ class OllamaGateway:
                 model=self._cfg.models.classify,
                 messages=[{"role": "user", "content": prompt}],
                 format=CLASSIFY_SCHEMA,
-                options={"num_ctx": min(self._cfg.ollama_num_ctx, 8192), "temperature": 0.1},
+                options={"num_ctx": self._cfg.ollama_num_ctx, "temperature": 0.1},
             )
             data = json.loads(response["message"]["content"])
             name = str(data.get("name") or "").strip()
@@ -141,10 +141,14 @@ class OllamaGateway:
                 model=self._cfg.models.title,
                 messages=[{"role": "user", "content": prompt}],
                 format=TITLE_SCHEMA,
-                options={"num_ctx": min(self._cfg.ollama_num_ctx, 8192), "temperature": 0.2},
+                options={"num_ctx": self._cfg.ollama_num_ctx, "temperature": 0.2},
             )
-            data = json.loads(response["message"]["content"])
-            title = str(data.get("title") or "").strip().strip('"').strip("'")
+            content = response["message"]["content"].strip()
+            try:
+                title = str(json.loads(content).get("title") or "")
+            except (json.JSONDecodeError, AttributeError):
+                title = content
+            title = title.strip().strip('"').strip("'")
             return title[:120] if title else None
         except Exception as exc:
             log.warning("LLM title_activity failed: %s", exc)
@@ -169,7 +173,7 @@ class OllamaGateway:
                 model=self._cfg.models.ask,
                 messages=[{"role": "user", "content": prompt}],
                 format=schema,
-                options={"num_ctx": min(self._cfg.ollama_num_ctx, 8192), "temperature": 0.7},
+                options={"num_ctx": self._cfg.ollama_num_ctx, "temperature": 0.7},
             )
             data = json.loads(response["message"]["content"])
             return {slot: str(data.get(slot) or "").strip() for slot in slots}
