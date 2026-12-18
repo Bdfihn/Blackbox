@@ -1,4 +1,4 @@
-import { fetchSuggestions, streamAskQuestion } from "../api";
+import { fetchSuggestions, streamAskQuestion, type AskTurn } from "../api";
 import { escapeHtml, renderMarkdown } from "../format";
 import { renderToolResultBlock } from "./AskChart";
 
@@ -22,6 +22,7 @@ const EXAMPLES = [
 export class AskPanel {
   private panel: HTMLElement;
   private busy = false;
+  private history: AskTurn[] = [];
   private questions: string[] = EXAMPLES;
 
   constructor(panel: HTMLElement) {
@@ -66,6 +67,7 @@ export class AskPanel {
     this.panel.querySelector("#ask-wide")?.addEventListener("click", () => this.setWide(!this.panel.classList.contains("wide")));
     this.panel.querySelector("#ask-reset")?.addEventListener("click", () => {
       if (this.busy) return;
+      this.history = [];
       (this.panel.querySelector("#ask-turns") as HTMLElement).innerHTML = "";
       (this.panel.querySelector("#ask-empty") as HTMLElement).hidden = false;
       input.focus();
@@ -143,12 +145,15 @@ export class AskPanel {
 
     let proseEl: HTMLElement | null = null;
     let textBuffer = "";
+    const queries: string[] = [];
 
     try {
-      for await (const ev of streamAskQuestion(question)) {
+      for await (const ev of streamAskQuestion(question, this.history)) {
         if (ev.type === "tool_call") {
           setStatus(ev.name === "search_text" ? "Searching your history" : "Querying your data");
         } else if (ev.type === "tool_result") {
+          const res = ev.result;
+          if (res?.ok) queries.push(...[res.sql, res.series_a_sql, res.series_b_sql].filter((q): q is string => !!q));
           const stick = nearBottom();
           renderToolResultBlock(toolsEl, ev);
           setStatus("Thinking");
@@ -172,6 +177,7 @@ export class AskPanel {
       }
       if (proseEl) {
         proseEl.innerHTML = renderMarkdown(textBuffer);
+        this.history.push({ question, answer: textBuffer, queries });
       } else if (answerEl.querySelector(".ask-status")) {
         answerEl.innerHTML = toolsEl.children.length ? "" : `<div class="empty-msg">No answer</div>`;
       }

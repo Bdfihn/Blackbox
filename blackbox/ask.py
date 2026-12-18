@@ -21,6 +21,7 @@ _FORBIDDEN_SQL_RE = re.compile(
 _MAX_ROWS = 500
 _QUERY_TIMEOUT_SECS = 3.0
 _MAX_TOOL_ROUNDS = 6
+_MAX_HISTORY_TURNS = 6
 
 SCHEMA_DOC = """
 SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/end_local, logical_day is YYYY-MM-DD and starts at the day boundary hour given above):
@@ -38,6 +39,7 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
      agy_covered_hours REAL, iphone_health_covered_hours REAL, iphone_social_covered_hours REAL
    )
    Note: A source's metrics are NULL (not 0) on days it did not cover. sleep_secs is the night's sleep starting on that logical_day.
+   The *_secs activity columns are whole-category totals (gaming_secs is every game together). For one game, app, site, or person, use v_events: SUM(duration_secs) WHERE subject = 'League of Legends'.
 
 2. v_events(
      id INTEGER, start TEXT, end TEXT, start_local TEXT, end_local TEXT, logical_day TEXT,
@@ -340,8 +342,36 @@ def _compact_tool_payload_for_llm(tool_name: str, result: dict) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
+def _top_subjects(db_path: Path) -> list[str]:
+    conn = connect_ro(db_path)
+    try:
+        return [
+            r[0]
+            for r in conn.execute(
+                """
+                SELECT s.name FROM events e
+                JOIN aliases a ON a.identifier = e.identifier
+                JOIN subjects s ON s.id = a.subject_id
+                WHERE e.source = 'activitywatch' AND e.start >= date('now', '-90 days')
+                GROUP BY s.id
+                ORDER BY SUM(julianday(e.end) - julianday(e.start)) DESC
+                LIMIT 40
+                """
+            )
+        ]
+    finally:
+        conn.close()
+
+
 def _system_prompt(cfg: AppConfig) -> str:
     today_local = datetime.now(cfg.tz).date().isoformat()
+    subjects = _top_subjects(cfg.db_path)
+    subject_note = (
+        "The user's most-used subjects (exact values of v_events.subject; filter with subject = '...', "
+        f"never with source or category): {json.dumps(subjects, ensure_ascii=False)}\n"
+        if subjects
+        else ""
+    )
     return (
         "You are Blackbox, a grounded personal data assistant.\n"
         f"Today's local date is {today_local} (timezone: {cfg.timezone}, logical day starts at {cfg.day_boundary_hour:02d}:00).\n"
@@ -351,7 +381,9 @@ def _system_prompt(cfg: AppConfig) -> str:
         "Note that sleep_secs in v_days already represents that night's sleep (starting on logical_day), so lag=0 tests same-night sleep and lag=1 tests next-night sleep. "
         "Always report n, effect size (r), p-value, and state honestly when there is no reliable relationship.\n"
         "Keep your answer concise, factual, and mindful of partial coverage (covered_hours < 24 or NULL values).\n"
-        "Write durations as hours and minutes (e.g. 2h 10m), never as seconds, and dates like Dec 14.\n\n"
+        "Write durations as hours and minutes (e.g. 2h 10m), never as seconds, and dates like Dec 14.\n"
+        + subject_note
+        + "\n"
         + SCHEMA_DOC
     )
 
@@ -422,9 +454,22 @@ class DailySuggestions:
             return self._questions
 
 
-def stream_ask(cfg: AppConfig, llm_client, question: str) -> Iterator[dict]:
+def _history_messages(history: list[dict]) -> list[dict]:
+    messages: list[dict] = []
+    for turn in history[-_MAX_HISTORY_TURNS:]:
+        answer = str(turn.get("answer") or "")[:2000]
+        queries = [str(q) for q in turn.get("queries") or []][:3]
+        if queries:
+            answer += "\n\nQueries I ran for this answer:\n" + "\n".join(queries)
+        messages.append({"role": "user", "content": str(turn.get("question") or "")})
+        messages.append({"role": "assistant", "content": answer})
+    return messages
+
+
+def stream_ask(cfg: AppConfig, llm_client, question: str, history: list[dict] | None = None) -> Iterator[dict]:
     messages: list[dict] = [
         {"role": "system", "content": _system_prompt(cfg)},
+        *_history_messages(history or []),
         {"role": "user", "content": question},
     ]
 

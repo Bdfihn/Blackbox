@@ -28,8 +28,15 @@ log = logging.getLogger(__name__)
 _ALLOWED_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "testserver"})
 
 
+class AskTurn(BaseModel):
+    question: str
+    answer: str = ""
+    queries: list[str] = []
+
+
 class AskRequest(BaseModel):
     question: str
+    history: list[AskTurn] = []
 
 
 class ActivityPatch(BaseModel):
@@ -435,7 +442,7 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
 
             def _produce():
                 try:
-                    for item in stream_ask(config, llm.client, question):
+                    for item in stream_ask(config, llm.client, question, [t.model_dump() for t in body.history]):
                         loop.call_soon_threadsafe(queue.put_nowait, item)
                 except Exception as exc:
                     loop.call_soon_threadsafe(queue.put_nowait, {"type": "error", "error": str(exc)})

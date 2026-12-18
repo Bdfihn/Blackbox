@@ -131,6 +131,24 @@ def test_stream_ask_retries_sql_error_and_streams_answer(db_conn, test_config):
     assert tokens == "There are 0 days."
 
 
+def test_follow_up_questions_see_earlier_turns(db_conn, test_config):
+    class _Recorder:
+        def __init__(self):
+            self.messages = []
+
+        def chat(self, model, messages, tools=None, stream=False, options=None):
+            self.messages = messages
+            return iter([{"message": {"content": "Same pattern."}}])
+
+    llm = _Recorder()
+    history = [{"question": "How much League this week?", "answer": "13h 35m.", "queries": ["SELECT 1"]}]
+    list(stream_ask(test_config, llm, "And last week?", history))
+    convo = [(m["role"], m["content"]) for m in llm.messages[1:]]
+    assert convo[0] == ("user", "How much League this week?")
+    assert convo[1][0] == "assistant" and convo[1][1].startswith("13h 35m.") and "SELECT 1" in convo[1][1]
+    assert convo[2] == ("user", "And last week?")
+
+
 class _FakeSuggester:
     def __init__(self, replies):
         self.replies = list(replies)

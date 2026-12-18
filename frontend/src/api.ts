@@ -60,11 +60,17 @@ export async function reassignAlias(
   if (!res.ok) throw new Error(`Failed to reassign alias ${identifier}`);
 }
 
-export async function* streamAskQuestion(question: string): AsyncGenerator<AskStreamEvent> {
+export interface AskTurn {
+  question: string;
+  answer: string;
+  queries: string[];
+}
+
+export async function* streamAskQuestion(question: string, history: AskTurn[]): AsyncGenerator<AskStreamEvent> {
   const res = await fetch("/api/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, history }),
   });
   if (!res.ok) {
     throw new Error(`Ask failed: ${res.status}`);
