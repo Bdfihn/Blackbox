@@ -1,6 +1,7 @@
 import * as Plot from "@observablehq/plot";
 import {
   CATEGORY_COLORS,
+  escapeHtml,
   formatDuration,
   formatOffsetTick,
   listDaysBetween,
@@ -246,12 +247,4 @@ export function renderTimelinePlot(
   );
 
   container.appendChild(plot);
-}
-
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }

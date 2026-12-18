@@ -1,7 +1,18 @@
-from datetime import datetime
+from datetime import datetime, timedelta
+
+import pytest
 
 from blackbox.db import display_name, replace_window
-from blackbox.subjects import reassign_alias, resolve_unseen_identifiers, update_subject
+from blackbox.pipeline import Pipeline
+from blackbox.subjects import (
+    ensure_subject,
+    merge_subject,
+    reassign_alias,
+    resolve_unseen_identifiers,
+    subject_detail,
+    update_subject,
+    upsert_alias,
+)
 from blackbox.tz import UTC
 
 
@@ -75,3 +86,54 @@ def test_browser_windows_without_a_site_resolve_to_the_browser(db_conn):
     resolve_unseen_identifiers(db_conn)
     row = db_conn.execute("SELECT subject, category FROM v_events").fetchone()
     assert (row["subject"], row["category"]) == ("Zen Browser", "browsing")
+
+
+def _two_launchers(db_conn, test_config):
+    t0 = datetime(2026, 7, 1, 15, 0, tzinfo=UTC)
+    with db_conn:
+        game = ensure_subject(db_conn, "League of Legends", "game", "gaming")
+        client = ensure_subject(db_conn, "League Client", "app", "gaming")
+        chat = ensure_subject(db_conn, "Discord", "app", "communication")
+        upsert_alias(db_conn, "League of Legends.exe", game, "llm")
+        upsert_alias(db_conn, "LeagueClientUx.exe", client, "llm")
+        upsert_alias(db_conn, "Discord.exe", chat, "rule")
+    events = [
+        ("LeagueClientUx.exe", 0, 30),
+        ("League of Legends.exe", 30, 70),
+        ("Discord.exe", 70, 73),
+        ("LeagueClientUx.exe", 73, 110),
+    ]
+    replace_window(
+        db_conn, "activitywatch", t0, t0 + timedelta(hours=3),
+        [{"start": t0 + timedelta(minutes=a), "end": t0 + timedelta(minutes=b), "kind": "window", "identifier": i, "metadata": {}} for i, a, b in events],
+        [(t0, t0 + timedelta(hours=3))], test_config.tz, 4,
+    )
+    return game, client, chat
+
+
+def test_merging_subjects_rebuilds_past_activities_under_the_survivor(db_conn, test_config):
+    game, client, _ = _two_launchers(db_conn, test_config)
+    pipeline = Pipeline(test_config, llm=None)
+    pipeline.build_stale()
+    assert db_conn.execute("SELECT main_subject FROM v_activities").fetchone()["main_subject"] == "League Client"
+
+    merge_subject(db_conn, client, game)
+    pipeline.build_stale()
+
+    rows = db_conn.execute("SELECT main_subject, side_subjects FROM v_activities").fetchall()
+    assert [r["main_subject"] for r in rows] == ["League of Legends"]
+    assert "League" not in rows[0]["side_subjects"]
+    assert db_conn.execute("SELECT COUNT(*) FROM subjects WHERE id = ?", (client,)).fetchone()[0] == 0
+    assert db_conn.execute("SELECT COUNT(*) FROM stale_days").fetchone()[0] == 0
+
+
+def test_subject_detail_counts_side_appearances_and_time_of_day(db_conn, test_config):
+    game, _, chat = _two_launchers(db_conn, test_config)
+    Pipeline(test_config, llm=None).build_stale()
+
+    detail = subject_detail(db_conn, chat, "2026-07-01", "2026-07-01")
+
+    assert [a["role"] for a in detail["activities"]] == ["side"]
+    assert sum(detail["hours"]) == pytest.approx(sum(d["secs"] for d in detail["days"])) == 180
+    assert detail["hours"][11] == 180
+    assert detail["first_seen"].startswith("2026-07-01T11:10")

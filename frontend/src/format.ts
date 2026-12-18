@@ -82,3 +82,34 @@ export function listDaysBetween(start: string, end: string): string[] {
   }
   return out;
 }
+
+export function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function formatClock(hours: number | null | undefined): string {
+  if (hours == null || Number.isNaN(hours)) return "—";
+  const minutes = ((Math.round(hours * 60) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+export function mean(values: Array<number | null | undefined>): number | null {
+  const present = values.filter((v): v is number => v != null && !Number.isNaN(v));
+  return present.length ? present.reduce((a, b) => a + b, 0) / present.length : null;
+}
+
+export function stdev(values: Array<number | null | undefined>): number | null {
+  const present = values.filter((v): v is number => v != null && !Number.isNaN(v));
+  if (present.length < 2) return null;
+  const m = present.reduce((a, b) => a + b, 0) / present.length;
+  return Math.sqrt(present.reduce((a, v) => a + (v - m) ** 2, 0) / (present.length - 1));
+}
+
+export function goTo(hash: string): void {
+  window.location.hash = hash;
+}

@@ -1,5 +1,5 @@
 import { fetchActivityDetail, reassignAlias, updateSubject, updateActivityTitle } from "../api";
-import { CATEGORIES, SUBJECT_TYPES, formatDuration } from "../format";
+import { CATEGORIES, SUBJECT_TYPES, escapeHtml, formatDuration } from "../format";
 import type { ActivityDetail } from "../types";
 
 export async function openActivityDrawer(
@@ -30,7 +30,11 @@ export async function openActivityDrawer(
   drawer.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center">
       <div>
-        <div style="font-size:16px;font-weight:600">${escapeHtml(detail.main_subject)}</div>
+        <div style="font-size:16px;font-weight:600">${
+          detail.main_subject_id != null
+            ? `<a class="subject-link" href="#/subject/${detail.main_subject_id}">${escapeHtml(detail.main_subject)}</a>`
+            : escapeHtml(detail.main_subject)
+        }</div>
         <div class="card-sub">${detail.start_local.slice(0, 16).replace("T", " ")} – ${detail.end_local.slice(11, 16)} · ${formatDuration(detail.focused_secs)}</div>
       </div>
       <button class="btn" id="drawer-close">Close</button>
@@ -39,7 +43,7 @@ export async function openActivityDrawer(
     <div>
       <div class="kpi-label">Title (${detail.title_source})</div>
       <div class="drawer-row">
-        <input type="text" id="activity-title-input" value="${escapeAttr(detail.title)}" style="flex:1">
+        <input type="text" id="activity-title-input" value="${escapeHtml(detail.title)}" style="flex:1">
         <button class="btn" id="activity-title-save">Save</button>
       </div>
     </div>
@@ -49,7 +53,7 @@ export async function openActivityDrawer(
         ? `<div>
             <div class="kpi-label">Main Subject</div>
             <div class="drawer-row" style="flex-wrap:wrap">
-              <input type="text" id="ent-name-input" value="${escapeAttr(detail.main_subject)}" style="flex:1;min-width:140px">
+              <input type="text" id="ent-name-input" value="${escapeHtml(detail.main_subject)}" style="flex:1;min-width:140px">
               <select id="ent-type-select">
                 ${SUBJECT_TYPES.map((t) => `<option value="${t}" ${t === detail.main_subject_type ? "selected" : ""}>${t}</option>`).join("")}
               </select>
@@ -74,7 +78,7 @@ export async function openActivityDrawer(
             <select id="alias-cat-${i}">
               ${CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join("")}
             </select>
-            <button class="btn alias-save" data-idx="${i}" data-ident="${escapeAttr(ident)}">Assign</button>
+            <button class="btn alias-save" data-idx="${i}" data-ident="${escapeHtml(ident)}">Assign</button>
           </div>`
           )
           .join("")}
@@ -109,6 +113,7 @@ export async function openActivityDrawer(
   `;
 
   drawer.querySelector("#drawer-close")?.addEventListener("click", () => backdrop.remove());
+  drawer.querySelector(".subject-link")?.addEventListener("click", () => backdrop.remove());
 
   drawer.querySelector("#activity-title-save")?.addEventListener("click", async () => {
     const input = drawer.querySelector("#activity-title-input") as HTMLInputElement;
@@ -140,12 +145,4 @@ export async function openActivityDrawer(
       backdrop.remove();
     });
   });
-}
-
-function escapeHtml(raw: string): string {
-  return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function escapeAttr(raw: string): string {
-  return escapeHtml(raw).replace(/"/g, "&quot;");
 }

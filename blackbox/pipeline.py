@@ -159,13 +159,25 @@ class Pipeline:
             for d in self.ingest_window(src, win_start, now_utc):
                 touched.add(d)
 
+        self.build_stale()
+        self.title_backlog()
+        return sorted(touched)
+
+    def title_backlog(self) -> int:
+        with self._write_lock:
+            conn = connect_rw(self._cfg.db_path)
+            try:
+                return title_pending_activities(conn, self._llm)
+            finally:
+                conn.close()
+
+    def build_stale(self) -> list[int]:
         conn = connect_rw(self._cfg.db_path)
         try:
             stale = [r["logical_day"] for r in conn.execute("SELECT logical_day FROM stale_days")]
         finally:
             conn.close()
-        self.build_days(stale)
-        return sorted(touched)
+        return self.build_days(stale)
 
 
 async def scheduler_loop(runner: Pipeline, cfg: AppConfig, stop_event: asyncio.Event) -> None:

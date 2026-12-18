@@ -4,7 +4,7 @@ import { renderToolResultBlock } from "./AskChart";
 const EXAMPLES = [
   "What did I spend the most time on last week?",
   "How is my sleep over the past 14 days?",
-  "Is there a correlation between gaming hours and sleep duration?",
+  "Do I sleep less on nights I game past 22:00?",
   "Which git repos did I commit to most this month?",
 ];
 
@@ -20,7 +20,7 @@ export class AskView {
     this.root.innerHTML = `
       <div class="ask-wrap">
         <form class="ask-form" id="ask-form">
-          <input type="text" id="ask-input" placeholder="Ask anything about your timeline, sleep, projects, or correlations..." autocomplete="off">
+          <input type="text" id="ask-input" placeholder="Ask anything the pages don't answer..." autocomplete="off">
           <button type="submit" id="ask-submit">Ask</button>
         </form>
         <div class="chip-row">

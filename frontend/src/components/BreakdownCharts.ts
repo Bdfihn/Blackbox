@@ -25,11 +25,19 @@ function fitLabels(container: HTMLElement, labels: string[], width: number): Lab
   return { margin, format };
 }
 
+function onBarClick<T>(plot: Element, data: T[], handler: (item: T) => void): void {
+  plot.querySelectorAll('g[aria-label="bar"] rect').forEach((rect, idx) => {
+    const item = data[idx];
+    if (!item) return;
+    (rect as SVGRectElement).style.cursor = "pointer";
+    rect.addEventListener("click", () => handler(item));
+  });
+}
+
 function hoursBarChart<T extends { key: string; category: string; hours: number; label: string }>(
   container: HTMLElement,
   data: T[],
-  rowHeight: number,
-  fillOpacity?: (d: T) => number
+  rowHeight: number
 ): SVGSVGElement | HTMLElement {
   const width = Math.max(320, container.clientWidth || 440);
   const fit = fitLabels(container, data.map((d) => d.key), width);
@@ -52,7 +60,6 @@ function hoursBarChart<T extends { key: string; category: string; hours: number;
         x: "hours",
         y: "key",
         fill: "category",
-        fillOpacity: fillOpacity ?? 1,
         rx: 3,
         title: (d: T) => `${d.key}\n${d.label}`,
       }),
@@ -71,7 +78,6 @@ function hoursBarChart<T extends { key: string; category: string; hours: number;
 export function renderCategoryChart(
   container: HTMLElement,
   totals: CategoryTotal[],
-  selectedCategory: string,
   onSelectCategory: (cat: string) => void
 ): void {
   container.innerHTML = "";
@@ -87,23 +93,17 @@ export function renderCategoryChart(
     label: formatDuration(t.total_secs),
   }));
 
-  const plot = hoursBarChart(container, data, 28, (d) =>
-    !selectedCategory || d.category === selectedCategory ? 1 : 0.3
-  );
-
-  plot.querySelectorAll('g[aria-label="bar"] rect').forEach((rect, idx) => {
-    const item = data[idx];
-    if (!item) return;
-    (rect as SVGRectElement).style.cursor = "pointer";
-    rect.addEventListener("click", () => {
-      onSelectCategory(selectedCategory === item.category ? "" : item.category);
-    });
-  });
+  const plot = hoursBarChart(container, data, 28);
+  onBarClick(plot, data, (item) => onSelectCategory(item.category));
 
   container.appendChild(plot);
 }
 
-export function renderSubjectChart(container: HTMLElement, totals: SubjectTotal[]): void {
+export function renderSubjectChart(
+  container: HTMLElement,
+  totals: SubjectTotal[],
+  onSelectSubject: (subjectId: number) => void
+): void {
   container.innerHTML = "";
   const top = totals.slice(0, 12);
   if (!top.length) {
@@ -112,11 +112,16 @@ export function renderSubjectChart(container: HTMLElement, totals: SubjectTotal[
   }
 
   const data = top.map((t) => ({
+    subjectId: t.subject_id,
     key: t.subject,
     category: t.category,
     hours: Number((t.total_secs / 3600).toFixed(2)),
     label: formatDuration(t.total_secs),
   }));
 
-  container.appendChild(hoursBarChart(container, data, 26));
+  const plot = hoursBarChart(container, data, 26);
+  onBarClick(plot, data, (item) => {
+    if (item.subjectId != null) onSelectSubject(item.subjectId);
+  });
+  container.appendChild(plot);
 }

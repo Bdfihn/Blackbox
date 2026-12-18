@@ -1,5 +1,71 @@
 import * as Plot from "@observablehq/plot";
-import type { AskStreamEvent } from "../types";
+import { escapeHtml, formatDuration } from "../format";
+import type { AskStreamEvent, CompareGroup } from "../types";
+
+type ToolResult = NonNullable<AskStreamEvent["result"]>;
+
+function groupText(g: CompareGroup): string {
+  if (!g.n) return "no days";
+  return `${g.mean_text ?? String(g.mean)} on average · ${g.n} day${g.n === 1 ? "" : "s"}`;
+}
+
+function compareBlock(res: ToolResult, container: HTMLElement): HTMLElement {
+  const wrap = document.createElement("div");
+  const yes = res.condition_true!;
+  const no = res.condition_false!;
+  const lagText = res.lag ? `, outcome read ${res.lag} day${res.lag === 1 ? "" : "s"} later` : "";
+  wrap.innerHTML = `
+    <div class="compare-groups">
+      <div><div class="kpi-label">When ${escapeHtml(res.condition ?? "")}</div><div class="compare-value">${escapeHtml(groupText(yes))}</div></div>
+      <div><div class="kpi-label">Otherwise</div><div class="compare-value">${escapeHtml(groupText(no))}</div></div>
+      <div><div class="kpi-label">Difference</div><div class="compare-value">${escapeHtml(res.difference_text ?? (res.difference != null ? String(res.difference) : "—"))}</div></div>
+    </div>
+    <div class="card-sub">${escapeHtml(res.outcome ?? "")}${escapeHtml(lagText)} · ${res.excluded_days ?? 0} days skipped for missing data</div>
+    ${res.reliable ? "" : `<div class="compare-note">${escapeHtml(res.note ?? "Too few days to trust.")}</div>`}
+  `;
+  const duration = res.unit === "duration";
+  const points = (res.points ?? []).map((p) => ({
+    ...p,
+    label: p.group ? "When true" : "Otherwise",
+    shown: duration ? p.value / 3600 : p.value,
+  }));
+  if (points.length >= 2) {
+    const plotWrap = document.createElement("div");
+    plotWrap.className = "plot-wrap";
+    plotWrap.appendChild(
+      Plot.plot({
+        width: Math.max(420, container.clientWidth ? container.clientWidth - 40 : 720),
+        height: 140,
+        marginLeft: 90,
+        marginBottom: 34,
+        x: { label: duration ? "Hours" : res.outcome ?? null, labelArrow: "none", grid: true },
+        y: { label: null, domain: ["When true", "Otherwise"] },
+        marks: [
+          Plot.dot(points, {
+            x: "shown",
+            y: "label",
+            fill: (d) => (d.group ? "#a855f7" : "#64748b"),
+            r: 4,
+            title: (d) => `${d.day}${d.outcome_day !== d.day ? ` → ${d.outcome_day}` : ""}: ${duration ? formatDuration(d.value) : d.value}`,
+          }),
+          Plot.tickX(
+            points,
+            Plot.groupY({ x: "mean" }, { x: "shown", y: "label", stroke: "#e6e8ec", strokeWidth: 2 })
+          ),
+        ],
+      })
+    );
+    wrap.appendChild(plotWrap);
+  }
+  const details = document.createElement("details");
+  details.style.marginTop = "8px";
+  details.innerHTML = `<summary style="font-size:11px;color:#8b92a1;cursor:pointer">Split (${points.length} days)</summary>`;
+  const pre = document.createElement("pre");
+  pre.textContent = `condition: ${res.condition}\noutcome: ${res.outcome}\nlag: ${res.lag ?? 0}`;
+  details.appendChild(pre);
+  wrap.appendChild(details);
+  return wrap;
+}
 
 export function renderToolResultBlock(container: HTMLElement, event: AskStreamEvent): void {
   const res = event.result;
@@ -27,70 +93,13 @@ export function renderToolResultBlock(container: HTMLElement, event: AskStreamEv
     return;
   }
 
-  if (event.name === "correlate" && res.stats && res.points) {
-    const statsBar = document.createElement("div");
-    statsBar.style.cssText = "font-size:12px;color:#cbd5e1;margin:8px 0;display:flex;flex-wrap:wrap;gap:14px";
-    statsBar.innerHTML = `
-      <span><strong>n</strong> = ${res.stats.n}</span>
-      <span><strong>r</strong> = ${res.stats.pearson_r ?? "—"} (p = ${res.stats.pearson_p ?? "—"})</span>
-      <span><strong>rho</strong> = ${res.stats.spearman_rho ?? "—"} (p = ${res.stats.spearman_p ?? "—"})</span>
-      <span><strong>verdict:</strong> ${escapeHtml(res.stats.verdict)}</span>
-    `;
-    card.appendChild(statsBar);
-
-    if (res.points.length >= 2) {
-      const plotWrap = document.createElement("div");
-      plotWrap.className = "plot-wrap";
-      const slope = res.stats.slope;
-      const intercept = res.stats.intercept;
-      const trendMarks =
-        slope != null && intercept != null
-          ? (() => {
-              const xs = res.points.map((p) => p.a);
-              const minX = Math.min(...xs);
-              const maxX = Math.max(...xs);
-              const linePts = [
-                { a: minX, b: slope * minX + intercept },
-                { a: maxX, b: slope * maxX + intercept },
-              ];
-              return [Plot.line(linePts, { x: "a", y: "b", stroke: "#f97316", strokeDasharray: "4,4" })];
-            })()
-          : [];
-      const plot = Plot.plot({
-        width: Math.max(420, container.clientWidth ? container.clientWidth - 40 : 720),
-        height: 260,
-        marginLeft: 56,
-        marginBottom: 38,
-        x: { label: res.chart?.x_label ?? "Series A", grid: true },
-        y: { label: res.chart?.y_label ?? "Series B", grid: true },
-        marks: [
-          Plot.dot(res.points, {
-            x: "a",
-            y: "b",
-            fill: "#3b82f6",
-            r: 4,
-            tip: true,
-            title: (d) => `${d.day}: (${d.a}, ${d.b})`,
-          }),
-          ...trendMarks,
-        ],
-      });
-      plotWrap.appendChild(plot);
-      card.appendChild(plotWrap);
-    }
-
-    const details = document.createElement("details");
-    details.style.marginTop = "8px";
-    details.innerHTML = `<summary style="font-size:11px;color:#8b92a1;cursor:pointer">SQL queries (lag ${event.args?.lag ?? 0}d)</summary>`;
-    const pre = document.createElement("pre");
-    pre.textContent = `Series A:\n${res.series_a_sql}\n\nSeries B:\n${res.series_b_sql}`;
-    details.appendChild(pre);
-    card.appendChild(details);
+  if (event.name === "compare" && res.points && res.condition_true && res.condition_false) {
+    card.appendChild(compareBlock(res, container));
     container.appendChild(card);
     return;
   }
 
-  if (event.name === "run_sql" && res.columns && res.rows) {
+  if (event.name === "query" && res.columns && res.rows) {
     if (res.chart && res.rows.length >= 2) {
       const plotWrap = document.createElement("div");
       plotWrap.className = "plot-wrap";
@@ -185,7 +194,7 @@ export function renderToolResultBlock(container: HTMLElement, event: AskStreamEv
     return;
   }
 
-  if (event.name === "search_text" && res.results) {
+  if (event.name === "search" && res.results) {
     const list = document.createElement("div");
     list.className = "event-list";
     list.style.marginTop = "8px";
@@ -203,8 +212,4 @@ export function renderToolResultBlock(container: HTMLElement, event: AskStreamEv
     card.appendChild(list);
     container.appendChild(card);
   }
-}
-
-function escapeHtml(raw: string): string {
-  return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

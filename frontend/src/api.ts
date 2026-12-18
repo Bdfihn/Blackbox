@@ -1,4 +1,13 @@
-import type { AskStreamEvent, DashboardResponse, HealthInfo, ActivityDetail, ActivityRow } from "./types";
+import type {
+  ActivityDetail,
+  ActivityRow,
+  AskStreamEvent,
+  DashboardResponse,
+  HealthInfo,
+  SubjectDetail,
+  SubjectSummary,
+  SummaryStreamEvent,
+} from "./types";
 
 export async function fetchHealth(): Promise<HealthInfo> {
   const res = await fetch("/api/health");
@@ -58,18 +67,9 @@ export async function reassignAlias(
   if (!res.ok) throw new Error(`Failed to reassign alias ${identifier}`);
 }
 
-export async function* streamAskQuestion(question: string): AsyncGenerator<AskStreamEvent> {
-  const res = await fetch("/api/ask", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
-  });
-  if (!res.ok) {
-    throw new Error(`Ask failed: ${res.status}`);
-  }
+async function* readEventStream<T>(res: Response): AsyncGenerator<T> {
   const reader = res.body?.getReader();
   if (!reader) return;
-
   const decoder = new TextDecoder();
   let buffer = "";
   while (true) {
@@ -80,12 +80,50 @@ export async function* streamAskQuestion(question: string): AsyncGenerator<AskSt
     buffer = parts.pop() ?? "";
     for (const part of parts) {
       for (const line of part.split("\n")) {
-        if (line.startsWith("data: ")) {
-          const raw = line.slice(6).trim();
-          if (!raw) continue;
-          yield JSON.parse(raw) as AskStreamEvent;
-        }
+        if (!line.startsWith("data: ")) continue;
+        const raw = line.slice(6).trim();
+        if (raw) yield JSON.parse(raw) as T;
       }
     }
   }
+}
+
+async function postStream(path: string, body: unknown): Promise<Response> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${path} failed: ${res.status}`);
+  return res;
+}
+
+export async function* streamAskQuestion(question: string): AsyncGenerator<AskStreamEvent> {
+  yield* readEventStream<AskStreamEvent>(await postStream("/api/ask", { question }));
+}
+
+export async function* streamSummary(start: string, end: string): AsyncGenerator<SummaryStreamEvent> {
+  yield* readEventStream<SummaryStreamEvent>(await postStream("/api/summary", { start, end }));
+}
+
+export async function fetchSubjects(): Promise<SubjectSummary[]> {
+  const res = await fetch("/api/subjects");
+  if (!res.ok) throw new Error(`Failed to fetch subjects: ${res.status}`);
+  return (await res.json()).subjects;
+}
+
+export async function fetchSubjectDetail(id: number, start: string, end: string): Promise<SubjectDetail> {
+  const qs = new URLSearchParams({ start, end });
+  const res = await fetch(`/api/subjects/${id}/detail?${qs.toString()}`);
+  if (!res.ok) throw new Error(`Failed to fetch subject ${id}: ${res.status}`);
+  return res.json();
+}
+
+export async function mergeSubject(id: number, into: number): Promise<void> {
+  const res = await fetch(`/api/subjects/${id}/merge`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ into }),
+  });
+  if (!res.ok) throw new Error(`Failed to merge subject ${id}: ${res.status}`);
 }
