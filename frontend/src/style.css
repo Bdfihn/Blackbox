@@ -646,19 +646,18 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
-  padding: 5px 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--muted);
+  margin-top: 8px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--accent);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
 }
 
 .toggle-btn:hover {
-  color: inherit;
+  text-decoration: underline;
 }
 
 .toggle-btn svg {

@@ -114,6 +114,7 @@ export class DashboardView {
       <div class="card">
         <div class="card-header">
           <div class="card-title">Sleep &amp; Health</div>
+          <div class="card-sub" id="sleep-sub"></div>
         </div>
         <div id="sleep-panel"></div>
       </div>
@@ -220,7 +221,9 @@ export class DashboardView {
 
     const sleepEl = this.root.querySelector("#sleep-panel") as HTMLElement | null;
     if (sleepEl) {
-      renderSleepPanel(sleepEl, this.lastData.days, this.lastData.sleep_stages);
+      const sub = renderSleepPanel(sleepEl, this.lastData.days, this.lastData.sleep_stages);
+      const subEl = this.root.querySelector("#sleep-sub");
+      if (subEl) subEl.textContent = sub;
     }
   }
 }

@@ -138,13 +138,16 @@ function nightRows(segments: Segment[], nights: string[], width: number): Elemen
   });
 }
 
-export function renderSleepPanel(container: HTMLElement, days: DayRow[], stages: SleepStageRow[]): void {
+export function renderSleepPanel(container: HTMLElement, days: DayRow[], stages: SleepStageRow[]): string {
   container.innerHTML = "";
   const coveredDays = days.filter((d) => d.iphone_health_covered_hours > 0);
   if (!coveredDays.length) {
     container.innerHTML = `<div class="empty-msg">No data</div>`;
-    return;
+    return "";
   }
+  const averaged = coveredDays.length > 1;
+  const label = (name: string) => (averaged ? `Avg ${name}` : name);
+  const subtitle = averaged ? `Average of ${coveredDays.length} days` : "";
 
   const avg = (vals: Array<number | null>) => {
     const present = vals.filter((v): v is number => v != null);
@@ -160,27 +163,26 @@ export function renderSleepPanel(container: HTMLElement, days: DayRow[], stages:
   summary.className = "kpi-grid";
   summary.innerHTML = `
     <div class="kpi-card">
-      <div class="kpi-label">Avg Sleep</div>
+      <div class="kpi-label">${label("Sleep")}</div>
       <div class="kpi-value">${formatDuration(avgSleep)}</div>
-      <div class="kpi-sub">${sleepDays.length} nights</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Avg Resting HR</div>
+      <div class="kpi-label">${label("Resting HR")}</div>
       <div class="kpi-value">${avgRhr != null ? `${Math.round(avgRhr)} bpm` : "—"}</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Avg HRV</div>
+      <div class="kpi-label">${label("HRV")}</div>
       <div class="kpi-value">${avgHrv != null ? `${Math.round(avgHrv)} ms` : "—"}</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Avg Steps</div>
+      <div class="kpi-label">${label("Steps")}</div>
       <div class="kpi-value">${avgSteps != null ? Math.round(avgSteps).toLocaleString() : "—"}</div>
     </div>
   `;
   container.appendChild(summary);
 
   const segments = toSegments(stages);
-  if (!segments.length) return;
+  if (!segments.length) return subtitle;
   const nights = [...new Set(segments.map((s) => s.night))].sort();
   const width = Math.max(400, container.clientWidth || 720);
 
@@ -192,4 +194,5 @@ export function renderSleepPanel(container: HTMLElement, days: DayRow[], stages:
   body.appendChild(wrap);
   body.appendChild(stageLegend(segments, nights.length));
   container.appendChild(body);
+  return subtitle;
 }
