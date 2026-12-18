@@ -28,7 +28,7 @@ CREATE INDEX IF NOT EXISTS idx_events_start ON events(start);
 CREATE INDEX IF NOT EXISTS idx_events_identifier ON events(identifier);
 CREATE INDEX IF NOT EXISTS idx_events_kind_start ON events(kind, start);
 
-CREATE TABLE IF NOT EXISTS entities (
+CREATE TABLE IF NOT EXISTS subjects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     type TEXT NOT NULL,
@@ -39,32 +39,33 @@ CREATE TABLE IF NOT EXISTS entities (
 
 CREATE TABLE IF NOT EXISTS aliases (
     identifier TEXT PRIMARY KEY,
-    entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
     proposed_by TEXT NOT NULL DEFAULT 'llm',
     confidence REAL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_aliases_entity ON aliases(entity_id);
+CREATE INDEX IF NOT EXISTS idx_aliases_subject ON aliases(subject_id);
 
-CREATE TABLE IF NOT EXISTS segments (
+CREATE TABLE IF NOT EXISTS activities (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     start TEXT NOT NULL,
     end TEXT NOT NULL,
     logical_day TEXT NOT NULL,
-    primary_entity_id INTEGER REFERENCES entities(id) ON DELETE SET NULL,
-    primary_fallback_name TEXT NOT NULL DEFAULT '',
-    primary_category TEXT NOT NULL DEFAULT 'other',
-    secondary_entities TEXT NOT NULL DEFAULT '[]',
-    label TEXT NOT NULL DEFAULT '',
-    label_source TEXT NOT NULL DEFAULT 'pending',
+    main_subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+    main_fallback_name TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'other',
+    side_subjects TEXT NOT NULL DEFAULT '[]',
+    details TEXT NOT NULL DEFAULT '{}',
+    title TEXT NOT NULL DEFAULT '',
+    title_source TEXT NOT NULL DEFAULT 'pending',
     event_count INTEGER NOT NULL DEFAULT 0,
     focused_secs REAL NOT NULL DEFAULT 0
 );
 
-CREATE INDEX IF NOT EXISTS idx_segments_day ON segments(logical_day);
-CREATE INDEX IF NOT EXISTS idx_segments_start ON segments(start, end);
+CREATE INDEX IF NOT EXISTS idx_activities_day ON activities(logical_day);
+CREATE INDEX IF NOT EXISTS idx_activities_start ON activities(start, end);
 
 CREATE TABLE IF NOT EXISTS coverage (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -74,12 +75,6 @@ CREATE TABLE IF NOT EXISTS coverage (
 );
 
 CREATE INDEX IF NOT EXISTS idx_coverage_source_start ON coverage(source, start, end);
-
-CREATE TABLE IF NOT EXISTS diaries (
-    logical_day TEXT PRIMARY KEY,
-    content TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS fts_search USING fts5(
     doc_type,
@@ -97,7 +92,7 @@ def views_sql(boundary_hour: int) -> str:
     return f"""
 DROP VIEW IF EXISTS v_days;
 DROP VIEW IF EXISTS v_coverage;
-DROP VIEW IF EXISTS v_segments;
+DROP VIEW IF EXISTS v_activities;
 DROP VIEW IF EXISTS v_events;
 
 CREATE VIEW v_events AS
@@ -112,18 +107,18 @@ SELECT
     e.source,
     e.kind,
     e.identifier,
-    ent.id AS entity_id,
-    COALESCE(ent.name, e.identifier) AS entity_name,
-    COALESCE(ent.type, 'unknown') AS entity_type,
-    COALESCE(ent.category, 'uncategorized') AS category,
+    sub.id AS subject_id,
+    COALESCE(sub.name, e.identifier) AS subject,
+    COALESCE(sub.type, 'unknown') AS subject_type,
+    COALESCE(sub.category, 'uncategorized') AS category,
     e.metadata
 FROM events e
 LEFT JOIN tz_transitions t ON e.start >= t.utc_start AND e.start < t.utc_end
 LEFT JOIN tz_transitions t_end ON e.end >= t_end.utc_start AND e.end < t_end.utc_end
 LEFT JOIN aliases a ON a.identifier = e.identifier
-LEFT JOIN entities ent ON ent.id = a.entity_id;
+LEFT JOIN subjects sub ON sub.id = a.subject_id;
 
-CREATE VIEW v_segments AS
+CREATE VIEW v_activities AS
 SELECT
     s.id,
     s.start,
@@ -134,17 +129,18 @@ SELECT
     ROUND((julianday(s.end) - julianday(s.start)) * 86400.0, 2) AS duration_secs,
     s.focused_secs,
     s.event_count,
-    s.primary_entity_id,
-    COALESCE(ent.name, s.primary_fallback_name) AS primary_entity,
-    COALESCE(ent.type, 'unknown') AS primary_entity_type,
-    COALESCE(ent.category, s.primary_category) AS primary_category,
-    s.secondary_entities,
-    s.label,
-    s.label_source
-FROM segments s
+    s.main_subject_id,
+    COALESCE(sub.name, s.main_fallback_name) AS main_subject,
+    COALESCE(sub.type, 'unknown') AS main_subject_type,
+    COALESCE(sub.category, s.category) AS category,
+    s.side_subjects,
+    s.details,
+    s.title,
+    s.title_source
+FROM activities s
 LEFT JOIN tz_transitions t ON s.start >= t.utc_start AND s.start < t.utc_end
 LEFT JOIN tz_transitions t_end ON s.end >= t_end.utc_start AND s.end < t_end.utc_end
-LEFT JOIN entities ent ON ent.id = s.primary_entity_id;
+LEFT JOIN subjects sub ON sub.id = s.main_subject_id;
 
 CREATE VIEW v_coverage AS
 SELECT
@@ -167,9 +163,7 @@ WITH all_days AS (
     UNION
     SELECT logical_day FROM v_events
     UNION
-    SELECT logical_day FROM segments
-    UNION
-    SELECT logical_day FROM diaries
+    SELECT logical_day FROM activities
 ),
 cov AS (
     SELECT
@@ -189,11 +183,11 @@ sleep_seg AS (
         SUM(s.focused_secs) AS sleep_secs,
         MIN(s.start_local) AS sleep_start_local,
         MAX(s.end_local) AS sleep_end_local,
-        SUM(COALESCE(CAST(json_extract(s.secondary_entities, '$.deep_secs') AS REAL), 0)) AS sleep_deep_secs,
-        SUM(COALESCE(CAST(json_extract(s.secondary_entities, '$.rem_secs') AS REAL), 0)) AS sleep_rem_secs,
-        SUM(COALESCE(CAST(json_extract(s.secondary_entities, '$.core_secs') AS REAL), 0)) AS sleep_core_secs
-    FROM v_segments s
-    WHERE s.primary_category = 'sleep'
+        SUM(COALESCE(CAST(json_extract(s.details, '$.deep_secs') AS REAL), 0)) AS sleep_deep_secs,
+        SUM(COALESCE(CAST(json_extract(s.details, '$.rem_secs') AS REAL), 0)) AS sleep_rem_secs,
+        SUM(COALESCE(CAST(json_extract(s.details, '$.core_secs') AS REAL), 0)) AS sleep_core_secs
+    FROM v_activities s
+    WHERE s.category = 'sleep'
     GROUP BY s.logical_day
 ),
 ev AS (
@@ -255,13 +249,11 @@ SELECT
     ROUND(COALESCE(cov.claude_code_covered_hours, 0), 2) AS claude_code_covered_hours,
     ROUND(COALESCE(cov.agy_covered_hours, 0), 2) AS agy_covered_hours,
     ROUND(COALESCE(cov.iphone_health_covered_hours, 0), 2) AS iphone_health_covered_hours,
-    ROUND(COALESCE(cov.iphone_social_covered_hours, 0), 2) AS iphone_social_covered_hours,
-    CASE WHEN di.logical_day IS NOT NULL THEN 1 ELSE 0 END AS diary_exists
+    ROUND(COALESCE(cov.iphone_social_covered_hours, 0), 2) AS iphone_social_covered_hours
 FROM all_days d
 LEFT JOIN cov ON cov.logical_day = d.logical_day
 LEFT JOIN sleep_seg ss ON ss.logical_day = d.logical_day
-LEFT JOIN ev ON ev.logical_day = d.logical_day
-LEFT JOIN diaries di ON di.logical_day = d.logical_day;
+LEFT JOIN ev ON ev.logical_day = d.logical_day;
 """
 
 

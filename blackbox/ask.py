@@ -22,7 +22,7 @@ _QUERY_TIMEOUT_SECS = 3.0
 _MAX_TOOL_ROUNDS = 6
 
 SCHEMA_DOC = """
-SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/end_local, logical_day is YYYY-MM-DD 04:00->04:00):
+SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/end_local, logical_day is YYYY-MM-DD and starts at the day boundary hour given above):
 
 1. v_days(
      logical_day TEXT,
@@ -34,27 +34,27 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
      resting_hr REAL, hrv_ms REAL, walking_hr REAL, exercise_min REAL, daylight_min REAL,
      workouts INTEGER, social_events INTEGER,
      aw_covered_hours REAL, git_covered_hours REAL, claude_code_covered_hours REAL,
-     agy_covered_hours REAL, iphone_health_covered_hours REAL, iphone_social_covered_hours REAL,
-     diary_exists INTEGER
+     agy_covered_hours REAL, iphone_health_covered_hours REAL, iphone_social_covered_hours REAL
    )
    Note: A source's metrics are NULL (not 0) on days it did not cover. sleep_secs is the night's sleep starting on that logical_day.
 
 2. v_events(
      id INTEGER, start TEXT, end TEXT, start_local TEXT, end_local TEXT, logical_day TEXT,
      duration_secs REAL, source TEXT, kind TEXT, identifier TEXT,
-     entity_id INTEGER, entity_name TEXT, entity_type TEXT, category TEXT, metadata TEXT
+     subject_id INTEGER, subject TEXT, subject_type TEXT, category TEXT, metadata TEXT
    )
    Sources: activitywatch (kind='window'), git (kind='commit'), claude_code/agy (kind='ai_session'),
    iphone_health (kind in 'sleep','sleep_awake','sleep_in_bed','steps','heart_rate','resting_hr','hrv','walking_hr','vo2_max','exercise_min','daylight_min','workout'),
    iphone_social (kind='interaction').
    Use json_extract(metadata, '$.title') for window titles, '$.message' for commits, '$.summary' for AI sessions.
 
-3. v_segments(
+3. v_activities(
      id INTEGER, start TEXT, end TEXT, start_local TEXT, end_local TEXT, logical_day TEXT,
      duration_secs REAL, focused_secs REAL, event_count INTEGER,
-     primary_entity_id INTEGER, primary_entity TEXT, primary_entity_type TEXT, primary_category TEXT,
-     secondary_entities TEXT, label TEXT, label_source TEXT
+     main_subject_id INTEGER, main_subject TEXT, main_subject_type TEXT, category TEXT,
+     side_subjects TEXT, details TEXT, title TEXT, title_source TEXT
    )
+   An activity is a continuous stretch of time spent mostly on main_subject. side_subjects is a JSON list of {subject_id, name, category, duration_secs}. details holds deep_secs, rem_secs, core_secs, awake_secs for sleep activities.
 
 4. v_coverage(
      id INTEGER, source TEXT, start TEXT, end TEXT, start_local TEXT, end_local TEXT,
@@ -67,7 +67,7 @@ ASK_TOOLS = [
         "type": "function",
         "function": {
             "name": "run_sql",
-            "description": "Execute a read-only SQLite SELECT query against v_days, v_events, v_segments, or v_coverage.",
+            "description": "Execute a read-only SQLite SELECT query against v_days, v_events, v_activities, or v_coverage.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -99,7 +99,7 @@ ASK_TOOLS = [
         "type": "function",
         "function": {
             "name": "search_text",
-            "description": "Full-text search over diary entries, segment labels, AI session summaries, commits, and window titles.",
+            "description": "Full-text search over activity titles, AI session summaries, commits, and window titles.",
             "parameters": {
                 "type": "object",
                 "properties": {

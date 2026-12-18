@@ -30,10 +30,9 @@ export interface DayRow {
   agy_covered_hours: number;
   iphone_health_covered_hours: number;
   iphone_social_covered_hours: number;
-  diary_exists: number;
 }
 
-export interface SegmentRow {
+export interface ActivityRow {
   id: number;
   start: string;
   end: string;
@@ -43,13 +42,14 @@ export interface SegmentRow {
   duration_secs: number;
   focused_secs: number;
   event_count: number;
-  primary_entity_id: number | null;
-  primary_entity: string;
-  primary_entity_type: string;
-  primary_category: string;
-  secondary_entities: string;
-  label: string;
-  label_source: string;
+  main_subject_id: number | null;
+  main_subject: string;
+  main_subject_type: string;
+  category: string;
+  side_subjects: string;
+  details: string;
+  title: string;
+  title_source: string;
 }
 
 export interface CoverageRow {
@@ -64,10 +64,10 @@ export interface CoverageRow {
   covered_hours: number;
 }
 
-export interface EntityTotal {
-  entity_id: number | null;
-  entity_name: string;
-  entity_type: string;
+export interface SubjectTotal {
+  subject_id: number | null;
+  subject: string;
+  subject_type: string;
   category: string;
   total_secs: number;
   event_count: number;
@@ -78,28 +78,21 @@ export interface CategoryTotal {
   total_secs: number;
 }
 
-export interface FilterEntity {
-  entity_id: number;
-  entity_name: string;
+export interface FilterSubject {
+  subject_id: number;
+  subject: string;
   category: string;
-}
-
-export interface DiaryRow {
-  logical_day: string;
-  content: string;
-  updated_at: string;
 }
 
 export interface DashboardResponse {
   start: string;
   end: string;
   days: DayRow[];
-  segments: SegmentRow[];
+  activities: ActivityRow[];
   coverage: CoverageRow[];
-  entity_totals: EntityTotal[];
+  subject_totals: SubjectTotal[];
   category_totals: CategoryTotal[];
-  filter_entities: FilterEntity[];
-  diaries: DiaryRow[];
+  filter_subjects: FilterSubject[];
 }
 
 export interface EventRow {
@@ -112,13 +105,13 @@ export interface EventRow {
   source: string;
   kind: string;
   identifier: string;
-  entity_id: number | null;
-  entity_name: string;
+  subject_id: number | null;
+  subject: string;
   category: string;
   metadata: string;
 }
 
-export interface SegmentDetail extends SegmentRow {
+export interface ActivityDetail extends ActivityRow {
   events: EventRow[];
 }
 
@@ -128,7 +121,7 @@ export interface HealthInfo {
   day_boundary_hour: number;
   today: string;
   events: number;
-  segments: number;
+  activities: number;
   watermarks: Record<string, string>;
 }
 

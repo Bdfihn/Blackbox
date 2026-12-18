@@ -72,8 +72,8 @@ def test_run_sql_correlate_and_fts(db_conn, test_config):
 
 
 def test_infer_chart_hbar():
-    chart = infer_chart(["entity_name", "hours"], [["VS Code", 10.5], ["Elden Ring", 4.0]])
-    assert chart == {"type": "hbar", "x": "hours", "y": "entity_name"}
+    chart = infer_chart(["subject", "hours"], [["VS Code", 10.5], ["Elden Ring", 4.0]])
+    assert chart == {"type": "hbar", "x": "hours", "y": "subject"}
 
 
 class _FakeAskOllama:

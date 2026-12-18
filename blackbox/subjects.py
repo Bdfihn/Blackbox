@@ -23,18 +23,18 @@ def _now_utc() -> str:
     return format_utc(datetime.now(UTC))
 
 
-def ensure_entity(
+def ensure_subject(
     conn: sqlite3.Connection,
     name: str,
     etype: str,
     category: str,
 ) -> int:
     now = _now_utc()
-    row = conn.execute("SELECT id FROM entities WHERE name = ?", (name,)).fetchone()
+    row = conn.execute("SELECT id FROM subjects WHERE name = ?", (name,)).fetchone()
     if row:
         return int(row["id"])
     cur = conn.execute(
-        "INSERT INTO entities (name, type, category, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO subjects (name, type, category, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
         (name, etype, category, now, now),
     )
     return int(cur.lastrowid)
@@ -43,22 +43,22 @@ def ensure_entity(
 def upsert_alias(
     conn: sqlite3.Connection,
     identifier: str,
-    entity_id: int,
+    subject_id: int,
     proposed_by: str = "llm",
     confidence: float | None = None,
 ) -> None:
     now = _now_utc()
     conn.execute(
         """
-        INSERT INTO aliases (identifier, entity_id, proposed_by, confidence, created_at, updated_at)
+        INSERT INTO aliases (identifier, subject_id, proposed_by, confidence, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(identifier) DO UPDATE SET
-            entity_id = excluded.entity_id,
+            subject_id = excluded.subject_id,
             proposed_by = excluded.proposed_by,
             confidence = excluded.confidence,
             updated_at = excluded.updated_at
         """,
-        (identifier, entity_id, proposed_by, confidence, now, now),
+        (identifier, subject_id, proposed_by, confidence, now, now),
     )
 
 
@@ -88,9 +88,9 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, limit: int = 
     if not unseen_rows:
         return 0
 
-    existing_entities = [
+    existing_subjects = [
         dict(r)
-        for r in conn.execute("SELECT id, name, type, category FROM entities ORDER BY name").fetchall()
+        for r in conn.execute("SELECT id, name, type, category FROM subjects ORDER BY name").fetchall()
     ]
     resolved = 0
 
@@ -107,8 +107,8 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, limit: int = 
         if rule_match:
             name, etype, cat = rule_match
             with conn:
-                entity_id = ensure_entity(conn, name, etype, cat)
-                upsert_alias(conn, identifier, entity_id, proposed_by="rule", confidence=1.0)
+                subject_id = ensure_subject(conn, name, etype, cat)
+                upsert_alias(conn, identifier, subject_id, proposed_by="rule", confidence=1.0)
             resolved += 1
             continue
 
@@ -125,22 +125,22 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, limit: int = 
             if title and title not in sample_titles:
                 sample_titles.append(str(title)[:120])
 
-        proposal = llm.classify_identifier(identifier, sorted(sources), sample_titles, existing_entities)
+        proposal = llm.classify_identifier(identifier, sorted(sources), sample_titles, existing_subjects)
         if not proposal:
             continue
 
         with conn:
-            entity_id = ensure_entity(conn, proposal["name"], proposal["type"], proposal["category"])
+            subject_id = ensure_subject(conn, proposal["name"], proposal["type"], proposal["category"])
             upsert_alias(
                 conn,
                 identifier,
-                entity_id,
+                subject_id,
                 proposed_by="llm",
                 confidence=proposal.get("confidence"),
             )
-            if not any(e["id"] == entity_id for e in existing_entities):
-                existing_entities.append({
-                    "id": entity_id,
+            if not any(e["id"] == subject_id for e in existing_subjects):
+                existing_subjects.append({
+                    "id": subject_id,
                     "name": proposal["name"],
                     "type": proposal["type"],
                     "category": proposal["category"],
@@ -150,7 +150,7 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, limit: int = 
     return resolved
 
 
-def list_entities(conn: sqlite3.Connection) -> list[dict]:
+def list_subjects(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
         """
         SELECT
@@ -161,8 +161,8 @@ def list_entities(conn: sqlite3.Connection) -> list[dict]:
             e.created_at,
             e.updated_at,
             COUNT(DISTINCT a.identifier) AS alias_count
-        FROM entities e
-        LEFT JOIN aliases a ON a.entity_id = e.id
+        FROM subjects e
+        LEFT JOIN aliases a ON a.subject_id = e.id
         GROUP BY e.id
         ORDER BY e.name
         """
@@ -171,7 +171,7 @@ def list_entities(conn: sqlite3.Connection) -> list[dict]:
     for r in rows:
         item = dict(r)
         aliases = conn.execute(
-            "SELECT identifier, proposed_by, confidence FROM aliases WHERE entity_id = ? ORDER BY identifier",
+            "SELECT identifier, proposed_by, confidence FROM aliases WHERE subject_id = ? ORDER BY identifier",
             (r["id"],),
         ).fetchall()
         item["aliases"] = [dict(a) for a in aliases]
@@ -179,14 +179,14 @@ def list_entities(conn: sqlite3.Connection) -> list[dict]:
     return result
 
 
-def update_entity(
+def update_subject(
     conn: sqlite3.Connection,
-    entity_id: int,
+    subject_id: int,
     name: str | None = None,
     etype: str | None = None,
     category: str | None = None,
 ) -> dict | None:
-    row = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    row = conn.execute("SELECT * FROM subjects WHERE id = ?", (subject_id,)).fetchone()
     if not row:
         return None
     new_name = (name or row["name"]).strip()
@@ -195,36 +195,36 @@ def update_entity(
     now = _now_utc()
     with conn:
         conn.execute(
-            "UPDATE entities SET name = ?, type = ?, category = ?, updated_at = ? WHERE id = ?",
-            (new_name, new_type, new_cat, now, entity_id),
+            "UPDATE subjects SET name = ?, type = ?, category = ?, updated_at = ? WHERE id = ?",
+            (new_name, new_type, new_cat, now, subject_id),
         )
-    updated = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    updated = conn.execute("SELECT * FROM subjects WHERE id = ?", (subject_id,)).fetchone()
     return dict(updated) if updated else None
 
 
 def reassign_alias(
     conn: sqlite3.Connection,
     identifier: str,
-    entity_id: int | None = None,
+    subject_id: int | None = None,
     name: str | None = None,
     etype: str | None = None,
     category: str | None = None,
 ) -> dict:
     with conn:
-        if entity_id is not None:
-            target = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
+        if subject_id is not None:
+            target = conn.execute("SELECT * FROM subjects WHERE id = ?", (subject_id,)).fetchone()
             if not target:
-                raise ValueError(f"Entity {entity_id} not found")
+                raise ValueError(f"Subject {subject_id} not found")
             target_id = int(target["id"])
         else:
             if not name:
-                raise ValueError("Either entity_id or name is required")
-            target_id = ensure_entity(
+                raise ValueError("Either subject_id or name is required")
+            target_id = ensure_subject(
                 conn,
                 name.strip(),
                 (etype or "other").strip(),
                 (category or "other").strip(),
             )
         upsert_alias(conn, identifier, target_id, proposed_by="user", confidence=1.0)
-    ent = conn.execute("SELECT * FROM entities WHERE id = ?", (target_id,)).fetchone()
-    return {"identifier": identifier, "entity": dict(ent)}
+    ent = conn.execute("SELECT * FROM subjects WHERE id = ?", (target_id,)).fetchone()
+    return {"identifier": identifier, "subject": dict(ent)}

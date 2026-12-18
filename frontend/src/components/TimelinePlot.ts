@@ -6,7 +6,7 @@ import {
   listDaysBetween,
   toHourOffset,
 } from "../format";
-import type { CoverageRow, SegmentRow } from "../types";
+import type { CoverageRow, ActivityRow } from "../types";
 
 interface TimelineItem {
   id: number;
@@ -14,13 +14,13 @@ interface TimelineItem {
   x1: number;
   x2: number;
   category: string;
-  entity: string;
-  label: string;
+  subject: string;
+  title: string;
   startLocal: string;
   endLocal: string;
   durationSecs: number;
   focusedSecs: number;
-  secondaryRaw: string;
+  sideRaw: string;
 }
 
 interface UncoveredBand {
@@ -89,11 +89,11 @@ export function renderTimelinePlot(
     endDay: string;
     today: string;
     boundaryHour: number;
-    segments: SegmentRow[];
+    activities: ActivityRow[];
     coverage: CoverageRow[];
     zoomDomain: [number, number];
     onZoomChange: (next: [number, number]) => void;
-    onSelectSegment: (id: number) => void;
+    onSelectActivity: (id: number) => void;
     tooltipEl: HTMLElement;
   }
 ): void {
@@ -102,7 +102,7 @@ export function renderTimelinePlot(
   const [z0, z1] = opts.zoomDomain;
 
   const items: TimelineItem[] = [];
-  for (const s of opts.segments) {
+  for (const s of opts.activities) {
     const x1 = toHourOffset(s.start_local, opts.boundaryHour);
     const x2 = Math.min(24, x1 + Math.max(0.05, s.duration_secs / 3600));
     if (x2 < z0 || x1 > z1) continue;
@@ -111,14 +111,14 @@ export function renderTimelinePlot(
       day: s.logical_day,
       x1: Math.max(z0, x1),
       x2: Math.min(z1, x2),
-      category: s.primary_category,
-      entity: s.primary_entity,
-      label: s.label,
+      category: s.category,
+      subject: s.main_subject,
+      title: s.title,
       startLocal: s.start_local,
       endLocal: s.end_local,
       durationSecs: s.duration_secs,
       focusedSecs: s.focused_secs,
-      secondaryRaw: s.secondary_entities,
+      sideRaw: s.side_subjects,
     });
   }
 
@@ -205,16 +205,16 @@ export function renderTimelinePlot(
       const tStart = item.startLocal.slice(11, 16);
       const tEnd = item.endLocal.slice(11, 16);
       opts.tooltipEl.innerHTML =
-        `<strong>${escapeHtml(item.entity)}</strong> <span style="color:#8b92a1">(${escapeHtml(item.category)})</span><br>` +
+        `<strong>${escapeHtml(item.subject)}</strong> <span style="color:#8b92a1">(${escapeHtml(item.category)})</span><br>` +
         `<div>${tStart}–${tEnd} · ${formatDuration(item.focusedSecs)}</div>` +
-        `<div style="color:#cbd5e1;margin-top:3px">${escapeHtml(item.label)}</div>`;
+        `<div style="color:#cbd5e1;margin-top:3px">${escapeHtml(item.title)}</div>`;
     });
     el.addEventListener("mouseleave", () => {
       opts.tooltipEl.style.display = "none";
     });
     el.addEventListener("click", () => {
       opts.tooltipEl.style.display = "none";
-      opts.onSelectSegment(item.id);
+      opts.onSelectActivity(item.id);
     });
   });
 

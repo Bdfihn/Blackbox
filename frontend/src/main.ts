@@ -24,7 +24,7 @@ async function bootstrap(): Promise<void> {
     <header class="topbar">
       <div class="brand">
         <h1>Blackbox</h1>
-        <span class="status-pill">${health.events.toLocaleString()} events · ${health.segments.toLocaleString()} segments · ${health.timezone}</span>
+        <span class="status-pill">${health.events.toLocaleString()} events · ${health.activities.toLocaleString()} activities · ${health.timezone}</span>
       </div>
       <nav class="nav-tabs">
         <button class="nav-btn active" data-tab="dashboard">Dashboard</button>

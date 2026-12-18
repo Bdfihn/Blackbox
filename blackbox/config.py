@@ -19,8 +19,7 @@ class SourceConfig:
 class OllamaModels:
     summarize: str = "gemma4:e4b"
     classify: str = "gemma4:e4b"
-    label: str = "gemma4:e4b"
-    diary: str = "gemma4:e4b"
+    title: str = "gemma4:e4b"
     ask: str = "gemma4:e4b"
 
 
@@ -30,7 +29,6 @@ class AppConfig:
     day_boundary_hour: int = 4
     initial_lookback_days: int = 7
     db_path: Path = Path("/data/blackbox.db")
-    diary_dir: Path = Path("/app/diary")
     static_dir: Path = Path("/app/static")
     ollama_host: str = "http://host.docker.internal:11434"
     ollama_num_ctx: int = 32768
@@ -66,7 +64,6 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
     storage_raw = raw.get("storage", {})
 
     db_path = Path(os.getenv("BLACKBOX_DB_PATH") or storage_raw.get("db_path", "/data/blackbox.db"))
-    diary_dir = Path(os.getenv("BLACKBOX_DIARY_DIR") or storage_raw.get("diary_dir", "/app/diary"))
     static_dir = Path(os.getenv("BLACKBOX_STATIC_DIR") or storage_raw.get("static_dir", "/app/static"))
 
     backup_paths = tuple(
@@ -85,15 +82,13 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
         day_boundary_hour=int(raw.get("day_boundary_hour", 4)),
         initial_lookback_days=int(raw.get("initial_lookback_days", 7)),
         db_path=db_path,
-        diary_dir=diary_dir,
         static_dir=static_dir,
         ollama_host=os.getenv("OLLAMA_HOST_URL") or ollama_raw.get("host", "http://host.docker.internal:11434"),
         ollama_num_ctx=int(ollama_raw.get("num_ctx", 32768)),
         models=OllamaModels(
             summarize=models_raw.get("summarize", "gemma4:e4b"),
             classify=models_raw.get("classify", "gemma4:e4b"),
-            label=models_raw.get("label", "gemma4:e4b"),
-            diary=models_raw.get("diary", "gemma4:e4b"),
+            title=models_raw.get("title", "gemma4:e4b"),
             ask=models_raw.get("ask", "gemma4:e4b"),
         ),
         activitywatch=SourceConfig(

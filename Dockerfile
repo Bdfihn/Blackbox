@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY pyproject.toml config.toml ./
+COPY pyproject.toml ./
 COPY blackbox ./blackbox
 COPY tests ./tests
 RUN pip install --no-cache-dir --no-deps -e .

@@ -1,12 +1,12 @@
 from datetime import datetime
 
 from blackbox.db import replace_window
-from blackbox.entities import reassign_alias, resolve_unseen_identifiers, update_entity
+from blackbox.subjects import reassign_alias, resolve_unseen_identifiers, update_subject
 from blackbox.tz import UTC
 
 
 class _FakeLLM:
-    def classify_identifier(self, identifier, sources, sample_titles, existing_entities):
+    def classify_identifier(self, identifier, sources, sample_titles, existing_subjects):
         if identifier == "EldenRing.exe":
             return {"name": "Elden Ring", "type": "game", "category": "gaming", "confidence": 0.95}
         return {"name": identifier, "type": "app", "category": "other", "confidence": 0.5}
@@ -43,19 +43,19 @@ def test_resolve_unseen_and_update_reflects_across_past_events(db_conn, test_con
     count = resolve_unseen_identifiers(db_conn, _FakeLLM())
     assert count == 2
 
-    rows = db_conn.execute("SELECT identifier, entity_name, category FROM v_events ORDER BY identifier").fetchall()
+    rows = db_conn.execute("SELECT identifier, subject, category FROM v_events ORDER BY identifier").fetchall()
     by_ident = {r["identifier"]: dict(r) for r in rows}
-    assert by_ident["EldenRing.exe"]["entity_name"] == "Elden Ring"
+    assert by_ident["EldenRing.exe"]["subject"] == "Elden Ring"
     assert by_ident["EldenRing.exe"]["category"] == "gaming"
     assert by_ident["Blackbox"]["category"] == "coding"
 
-    ent_id = db_conn.execute("SELECT id FROM entities WHERE name = 'Elden Ring'").fetchone()[0]
-    update_entity(db_conn, ent_id, name="ELDEN RING", category="media")
-    updated = db_conn.execute("SELECT entity_name, category FROM v_events WHERE identifier = 'EldenRing.exe'").fetchone()
-    assert updated["entity_name"] == "ELDEN RING"
+    ent_id = db_conn.execute("SELECT id FROM subjects WHERE name = 'Elden Ring'").fetchone()[0]
+    update_subject(db_conn, ent_id, name="ELDEN RING", category="media")
+    updated = db_conn.execute("SELECT subject, category FROM v_events WHERE identifier = 'EldenRing.exe'").fetchone()
+    assert updated["subject"] == "ELDEN RING"
     assert updated["category"] == "media"
 
     reassign_alias(db_conn, "EldenRing.exe", name="FromSoft Gaming", etype="game", category="gaming")
-    reassigned = db_conn.execute("SELECT entity_name, category FROM v_events WHERE identifier = 'EldenRing.exe'").fetchone()
-    assert reassigned["entity_name"] == "FromSoft Gaming"
+    reassigned = db_conn.execute("SELECT subject, category FROM v_events WHERE identifier = 'EldenRing.exe'").fetchone()
+    assert reassigned["subject"] == "FromSoft Gaming"
     assert reassigned["category"] == "gaming"

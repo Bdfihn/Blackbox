@@ -1,51 +1,103 @@
 # Blackbox
 
-A local-first personal data system. It continuously records what your devices already know about your life, organizes it into a readable timeline, and answers questions about it in a dashboard or in plain language.
+Your devices already record most of your life: what's on screen, what you commit, how you sleep, who you talk to. Blackbox collects that record, turns it into something you can read, and lets you check your memory against it.
+
+Memory is vivid but lossy and biased. The record is complete but meaningless on its own. Blackbox is useful where the two disagree: the week that felt productive but was mostly context switching, the "early night" that started at 1:40.
 
 Runs 100% on your PC. No cloud.
+
+## What it's for
+
+Four kinds of question, in the order people ask them:
+
+1. **Recall** — what happened? Reconstruct any stretch of time, at whatever resolution fits it: a week as days, a day as activities.
+2. **Accounting** — how much? Time spent on any game, project, category, or person, over any range, and how that changes.
+3. **Relationships** — does one thing go with another? Late-night screen time against sleep, a project against hours worked, exercise against resting heart rate.
+4. **Noticing** — what changed that I didn't ask about? People don't know what to look for, so the app compares each range to your own baseline and surfaces the biggest differences.
+
+The data will sometimes be wrong: a video left playing, a launcher counted as a game. Fixing it has to be cheap and has to fix the past too.
+
+## Principles
+
+- **Code computes every number.** The LLM classifies, names, turns questions into queries, and writes prose around figures it is given. It never adds, averages, or estimates. A small local model is bad at arithmetic, and you can't check a number you can't trace.
+- **Only raw events and your corrections are permanent.** Everything derived from them can be thrown away and rebuilt, so a better rule or a correction changes all of history, not just new data.
+- **Missing is not zero.** Every source records when it was actually watching. A day with no phone backup has unknown sleep, not zero sleep, and the UI shows the difference.
+- **Summaries are generated, not stored.** There are no diary files. A summary of any range is written on request from current data, so it reflects every correction and works for a day, a week, or a quarter equally.
+- **Every answer shows its work.** Charts and figures come with the query and the rows behind them.
 
 ## Data sources
 
 | Source | Read via | What it captures |
 |---|---|---|
-| ActivityWatch | host REST API (`host.docker.internal:5600`) | Active PC window time, clipped to not-AFK intervals |
+| ActivityWatch | host REST API (`host.docker.internal:5600`) | Focused window and browser tab, clipped to not-AFK intervals |
 | Git | `git log` over configured repos | Commits |
 | Claude Code | transcript files on disk | Sessions, summarized by a local LLM |
 | Antigravity | transcript files on disk | Sessions, summarized by a local LLM |
 | iPhone | local iOS backup | Sleep stages, hourly steps, resting HR, HRV, workouts, calls, and texts |
 
-Each source is an adapter that returns events for a time window. Adding a source means writing one adapter.
+Each source is an adapter that returns events and coverage for a time window. Adding a source means writing one adapter.
+
+### What it can't see
+
+Knowing the blind spots matters as much as the data, because they limit what any answer can claim.
+
+- ActivityWatch sees only the focused window. Audio or video playing in the background while you do something else is undercounted.
+- iOS backups don't include per-app phone usage (Screen Time), so phone scrolling is invisible. Only PC browsing can show it.
+- Phone data is only as fresh as the last backup.
 
 ## Data model
 
-Timestamps are stored in UTC. Views expose local time and a `logical_day` (04:00 to 04:00 in your timezone), so neither the UI nor the LLM does timezone math.
+Four layers, from raw to readable. Timestamps are stored in UTC. Views expose local time and a `logical_day` that starts at `day_boundary_hour` (07:00) in your timezone, so a night's sleep, even one that starts after midnight, belongs to the evening before it, and neither the UI nor the LLM does timezone math.
 
-- **Events** — the raw archive: `(start, end, source, kind, identifier, metadata)`. Point events have `end = start`. `identifier` is what the source reported (process name, repo path, phone number). `metadata` keeps every other field the source provided (window titles, commit messages, sleep stage), so nothing you might want later is discarded at ingest. Never edited.
-- **Entities** — lookup tables, not a pipeline stage: `entities(id, name, type, category)` and `aliases(identifier -> entity)`. The LLM proposes an entity once for each unseen identifier, and you can correct it. Events are joined to entities at query time, so one correction fixes all past data.
-- **Segments** — derived, stored, and rebuildable from events. Each is a stretch of time with a primary entity, secondary entities with their durations, and a short label. Rules decide boundaries: brief interruptions don't break a segment, long AFK gaps and sleep do, and the primary is the entity with the most focused time. The LLM only writes the label. A segment's source events are the events inside its time range.
-- **Coverage** — `(source, start, end)` intervals during which a source was actually observed, in a table of its own and written in the same transaction as the events it covers. What counts as covered depends on the source: ActivityWatch while its watchers were running, the phone up to its last backup, git up to the last scan. It stays out of `events` so it can never be summed as activity. It is also the ingestion watermark: the next pull starts where coverage ends.
-- **Views** — what the UI and the Ask layer query: `v_events` (events joined to entities, with local time and logical day), `v_segments`, `v_coverage`, and `v_days` (per day: sleep, active time, totals by category, commits, steps, resting HR, HRV, and each source's covered hours). A source's metrics are NULL, not zero, on days it did not cover, and a partly covered day reports its covered hours so totals read as lower bounds. The dashboard timeline shows uncovered time as "no data". The views are flat, consistently named, and documented, so a question never needs a join.
+- **Events** — the permanent archive: `(start, end, source, kind, identifier, metadata)`. `identifier` is whatever the source reported (process name, site, repo, phone number). `metadata` keeps every other field (window title, commit message, sleep stage). Never edited.
+- **Subjects** — what time is spent on: a game, a repo, a site, a person, sleep. Many identifiers map to one subject (`LeagueClient.exe` and `League of Legends.exe` are one game), and each subject has a type and a category. Known identifiers are matched by rule; the LLM proposes a subject once for each new one. Your edits (rename, merge, recategorize) override both and apply to all past events.
+- **Activities** — how a day divides up: continuous stretches of time with a main subject and side subjects, such as an afternoon of coding with chat and docs alongside. Rules set the boundaries: short interruptions don't break an activity, and long idle gaps and sleep do. The main subject is the one with the most focused time. The LLM only writes the activity's short title. Activities are rebuilt whenever their events or subjects change, except for titles you've edited.
+- **Days** — one row per logical day of computed measures: sleep timing and duration, focused time by category, commits, steps, resting HR, HRV, messages, and each source's covered hours. This is the unit for relationships. A measure is NULL on days its source didn't cover.
 
-## How it works
+Coverage — `(source, start, end)` intervals a source was observing — lives in its own table, so it can never be summed as activity. It doubles as the ingestion watermark.
 
-**Ingestion.** A scheduler inside the app pulls each source incrementally from where its coverage ends: every few minutes for PC sources, and whenever a new iPhone backup appears. Re-ingesting a window replaces that window's events and coverage in one transaction, so every run is idempotent and events never disagree with coverage. After ingestion, background jobs resolve new identifiers, rebuild affected segments, label them, and write the day's diary entry (`diary/YYYY-MM-DD.md`).
+The UI and Ask read only flat, documented views over these layers (`v_events`, `v_activities`, `v_days`, `v_coverage`), so no question needs a join.
 
-**Ask.** The LLM answers a question by writing read-only SQL against the views, by calling `correlate(series_a, series_b, lag)` where each series is a SQL query returning `(day, value)`, or by running full-text search over summaries and diary entries. Results are charted automatically from their shape and shown with the SQL and the row count. The model never writes chart or analysis code and never reads raw event dumps. A failed query goes back to the model with its error for a retry.
+## Pipeline
+
+One scheduler inside the app runs three steps, continuously rather than as a nightly batch:
+
+1. **Ingest** — each source adapter pulls from where its coverage ends: every few minutes for PC sources, and whenever a new iPhone backup appears. Re-ingesting a window replaces its events and coverage in one transaction, so every run is idempotent.
+2. **Resolve** — map new identifiers to subjects.
+3. **Build** — rebuild the activities of every day the new events touched, and title them.
 
 ## UI
 
-- **Dashboard** — one view driven by a date range selector (day, week, month, or custom) and optional entity and category filters. It shows the segment timeline for the range, totals by entity and category, and sleep.
-- **Ask** — free-form questions.
+A date range control (day, week, month, custom, with previous and next) drives every page.
+
+- **Overview** — a short summary of the range, written on request from its activities and day measures. Beside it, what changed against your trailing four-week baseline, and the top subjects by time.
+- **Timeline** — one row per day with hours across, activities as colored blocks, sleep as a band, and unobserved time hatched. Hover shows an activity's side subjects; click opens its events.
+- **Subject** — one page per subject, reachable by clicking it anywhere: time over the range, the activities it appears in, when in the day it happens, and when you started and last did it.
+- **Sleep and body** — bedtime and wake time with their consistency, duration and stages, resting HR and HRV trends.
+- **Ask** — questions the pages don't answer.
+
+Corrections happen where you notice the problem. Rename, merge, or recategorize a subject, or retitle an activity, from whatever page shows it.
+
+## Ask
+
+The LLM answers a question by calling tools, never by reading raw events or writing analysis code:
+
+- `query(sql)` — read-only SQL against the views.
+- `compare(condition, outcome, lag)` — splits days by a condition (such as more than an hour of gaming after 22:00) and compares an outcome (such as that night's sleep) between the two groups. It reports each group's size and the difference, and flags results from too few days to trust. A split like "6.1 h on those nights, 7.3 h otherwise, 9 vs 21 nights" is easier to read and harder to over-trust than a correlation coefficient.
+- `search(text)` — full-text search over window titles, commit messages, and AI session summaries.
+
+Results are charted from their shape and shown with the query and the rows. A failed query goes back to the model with its error for a retry. When the data can't answer a question, for example because the source wasn't covering those days, the answer says so.
 
 ## Stack
 
 | Piece | Choice | Why |
 |---|---|---|
-| Runtime | One Docker container, one process | Nothing is installed on the host. Repos, transcripts, and the iPhone backup are mounted read-only, so a bug cannot modify them. `restart: unless-stopped` keeps it running |
-| Storage | SQLite (WAL mode) on a Docker named volume | Single user and at most millions of rows. FTS5 gives incremental full-text search, reads stay concurrent with ingestion, and LLMs write its dialect well. The file lives on a named volume because WAL mode is unreliable on a Windows bind mount. DuckDB can attach the same file for ad hoc analysis |
+| Runtime | One Docker container, one process | Nothing is installed on the host. Sources are mounted read-only, so a bug cannot modify them. `restart: unless-stopped` keeps it running |
+| Storage | SQLite (WAL mode) on a Docker named volume | Single user and at most millions of rows. FTS5 covers text search, reads stay concurrent with ingestion, and LLMs write its dialect well. WAL mode is unreliable on a Windows bind mount, hence the named volume |
+| No vector store | — | Most questions here are about quantities and time, which need SQL, not retrieval. Full-text search covers lookups by name |
 | API | FastAPI | Typed, async, and streams LLM output |
-| Frontend | TypeScript SPA with Observable Plot | The timeline needs real interaction: zoom, hover, filter |
-| LLM runtime | Ollama, in its own container with GPU passthrough | JSON-schema structured output for classification and labeling. The model is set per task: a small one for batch labeling, the strongest that fits your GPU for Ask |
+| Frontend | TypeScript SPA with Observable Plot | The timeline needs real interaction: zoom, hover, click-through |
+| LLM runtime | Ollama, in its own container with GPU passthrough | JSON-schema structured output for classification and titles. The model is set per task: a small one for batch work, the strongest that fits your GPU for Ask |
 
 ## Security
 
@@ -61,18 +113,18 @@ The database is the most sensitive data you own.
 ```
 docker compose up -d                                         # app, scheduler, and web UI at http://localhost:8080
 docker compose exec app blackbox ingest --date YYYY-MM-DD    # re-ingest a logical day
-docker compose exec app blackbox rebuild --date YYYY-MM-DD   # rebuild segments and labels for a day
+docker compose exec app blackbox rebuild --date YYYY-MM-DD   # rebuild activities for a day
 ```
 
 Docker Desktop starts at login, and the restart policy brings the app back up.
 
 ## Configuration
 
-`config.toml` holds timezone, day boundary, repo paths, transcript directories, iPhone backup directory, and the model for each task. Paths are container paths. The host folders behind them are mounted read-only in `docker-compose.yml`.
+`config.toml` holds timezone, day boundary, source paths, and the model for each task. Paths are container paths. The host folders behind them are mounted read-only in `docker-compose.yml`.
 
 Secrets live in an untracked `.env`:
 
-- `IPHONE_BACKUP_PASSWORD` — password for encrypted iPhone local backup (optional if unencrypted)
+- `IPHONE_BACKUP_PASSWORD` — password for an encrypted iPhone local backup (optional if unencrypted)
 - `SELF_PHONE` — your 10-digit phone number (distinguishes you from contacts in message threads)
 
 ## Tests

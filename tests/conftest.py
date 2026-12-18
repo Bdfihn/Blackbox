@@ -17,7 +17,6 @@ def test_config(tmp_path):
         day_boundary_hour=4,
         initial_lookback_days=7,
         db_path=tmp_path / "blackbox.db",
-        diary_dir=tmp_path / "diary",
         static_dir=static_dir,
         models=OllamaModels(),
         activitywatch=SourceConfig(),

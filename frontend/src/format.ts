@@ -23,7 +23,7 @@ export const CATEGORIES = [
   "other",
 ];
 
-export const ENTITY_TYPES = [
+export const SUBJECT_TYPES = [
   "app",
   "game",
   "browser",

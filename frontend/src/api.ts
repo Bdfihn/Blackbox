@@ -1,4 +1,4 @@
-import type { AskStreamEvent, DashboardResponse, HealthInfo, SegmentDetail, SegmentRow } from "./types";
+import type { AskStreamEvent, DashboardResponse, HealthInfo, ActivityDetail, ActivityRow } from "./types";
 
 export async function fetchHealth(): Promise<HealthInfo> {
   const res = await fetch("/api/health");
@@ -10,47 +10,47 @@ export async function fetchDashboard(params: {
   start: string;
   end: string;
   category?: string;
-  entity_id?: number | null;
+  subject_id?: number | null;
 }): Promise<DashboardResponse> {
   const qs = new URLSearchParams({ start: params.start, end: params.end });
   if (params.category) qs.set("category", params.category);
-  if (params.entity_id != null) qs.set("entity_id", String(params.entity_id));
+  if (params.subject_id != null) qs.set("subject_id", String(params.subject_id));
   const res = await fetch(`/api/dashboard?${qs.toString()}`);
   if (!res.ok) throw new Error(`Dashboard request failed: ${res.status}`);
   return res.json();
 }
 
-export async function fetchSegmentDetail(id: number): Promise<SegmentDetail> {
-  const res = await fetch(`/api/segments/${id}`);
-  if (!res.ok) throw new Error(`Failed to fetch segment ${id}`);
+export async function fetchActivityDetail(id: number): Promise<ActivityDetail> {
+  const res = await fetch(`/api/activities/${id}`);
+  if (!res.ok) throw new Error(`Failed to fetch activity ${id}`);
   return res.json();
 }
 
-export async function updateSegmentLabel(id: number, label: string): Promise<SegmentRow> {
-  const res = await fetch(`/api/segments/${id}`, {
+export async function updateActivityTitle(id: number, title: string): Promise<ActivityRow> {
+  const res = await fetch(`/api/activities/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ label }),
+    body: JSON.stringify({ title }),
   });
-  if (!res.ok) throw new Error(`Failed to update segment ${id}`);
+  if (!res.ok) throw new Error(`Failed to update activity ${id}`);
   return res.json();
 }
 
-export async function updateEntity(
+export async function updateSubject(
   id: number,
   patch: { name?: string; type?: string; category?: string }
 ): Promise<void> {
-  const res = await fetch(`/api/entities/${id}`, {
+  const res = await fetch(`/api/subjects/${id}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
   });
-  if (!res.ok) throw new Error(`Failed to update entity ${id}`);
+  if (!res.ok) throw new Error(`Failed to update subject ${id}`);
 }
 
 export async function reassignAlias(
   identifier: string,
-  payload: { entity_id?: number; name?: string; type?: string; category?: string }
+  payload: { subject_id?: number; name?: string; type?: string; category?: string }
 ): Promise<void> {
   const res = await fetch(`/api/aliases/${encodeURIComponent(identifier)}`, {
     method: "PUT",

@@ -1,5 +1,5 @@
 timezone = "America/Chicago"
-day_boundary_hour = 4
+day_boundary_hour = 7
 initial_lookback_days = 7
 
 [sources.activitywatch]
@@ -29,11 +29,9 @@ num_ctx = 32768
 [ollama.models]
 summarize = "gemma4:e4b"
 classify = "gemma4:e4b"
-label = "gemma4:e4b"
-diary = "gemma4:e4b"
+title = "gemma4:e4b"
 ask = "gemma4:e4b"
 
 [storage]
 db_path = "/data/blackbox.db"
-diary_dir = "/app/diary"
 static_dir = "/app/static"

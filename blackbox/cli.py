@@ -5,7 +5,7 @@ import logging
 from .config import load_config
 from .db import connect_rw, init_db
 from .llm import OllamaGateway
-from .scheduler import PipelineRunner
+from .pipeline import Pipeline
 from .tz import UTC, logical_day_for_dt
 
 
@@ -19,7 +19,6 @@ def main(argv: list[str] | None = None) -> int:
 
     p_rebuild = sub.add_parser("rebuild")
     p_rebuild.add_argument("--date", help="Logical day YYYY-MM-DD (defaults to yesterday)")
-    p_rebuild.add_argument("--diary", action="store_true")
 
     args = parser.parse_args(argv)
     cfg = load_config()
@@ -29,19 +28,19 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         conn.close()
 
-    runner = PipelineRunner(cfg, llm=OllamaGateway(cfg))
+    pipeline = Pipeline(cfg, llm=OllamaGateway(cfg))
     today_str = logical_day_for_dt(datetime.now(UTC), cfg.tz, cfg.day_boundary_hour)
     default_day = (date.fromisoformat(today_str) - timedelta(days=1)).isoformat()
     target_day = date.fromisoformat(args.date).isoformat() if args.date else default_day
 
     if args.command == "ingest":
-        touched = runner.ingest_day(target_day)
+        touched = pipeline.ingest_day(target_day)
         print(f"Ingested {target_day}; touched days: {', '.join(touched)}")
         return 0
 
     if args.command == "rebuild":
-        ids = runner.rebuild_day(target_day, write_diaries=args.diary)
-        print(f"Rebuilt {len(ids)} segments for {target_day}")
+        ids = pipeline.build_days([target_day])
+        print(f"Rebuilt {len(ids)} activities for {target_day}")
         return 0
 
     return 1

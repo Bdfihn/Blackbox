@@ -1,6 +1,6 @@
 import * as Plot from "@observablehq/plot";
 import { CATEGORY_COLORS, formatDuration } from "../format";
-import type { CategoryTotal, EntityTotal } from "../types";
+import type { CategoryTotal, SubjectTotal } from "../types";
 
 export function renderCategoryChart(
   container: HTMLElement,
@@ -65,22 +65,22 @@ export function renderCategoryChart(
   container.appendChild(plot);
 }
 
-export function renderEntityChart(
+export function renderSubjectChart(
   container: HTMLElement,
-  totals: EntityTotal[],
-  selectedEntityId: number | null,
-  onSelectEntity: (entityId: number | null) => void
+  totals: SubjectTotal[],
+  selectedSubjectId: number | null,
+  onSelectSubject: (subjectId: number | null) => void
 ): void {
   container.innerHTML = "";
   const top = totals.slice(0, 12);
   if (!top.length) {
-    container.innerHTML = `<div class="empty-msg">No entity activity in this range.</div>`;
+    container.innerHTML = `<div class="empty-msg">No tracked time in this range.</div>`;
     return;
   }
 
   const data = top.map((t) => ({
-    entityId: t.entity_id,
-    name: t.entity_name,
+    subjectId: t.subject_id,
+    name: t.subject,
     category: t.category,
     hours: Number((t.total_secs / 3600).toFixed(2)),
     label: formatDuration(t.total_secs),
@@ -104,7 +104,7 @@ export function renderEntityChart(
         x: "hours",
         y: "name",
         fill: "category",
-        fillOpacity: (d) => (selectedEntityId == null || d.entityId === selectedEntityId ? 1 : 0.3),
+        fillOpacity: (d) => (selectedSubjectId == null || d.subjectId === selectedSubjectId ? 1 : 0.3),
         rx: 3,
       }),
       Plot.text(data, {
@@ -121,10 +121,10 @@ export function renderEntityChart(
 
   plot.querySelectorAll('g[aria-label="bar"] rect').forEach((rect, idx) => {
     const item = data[idx];
-    if (!item || item.entityId == null) return;
+    if (!item || item.subjectId == null) return;
     (rect as SVGRectElement).style.cursor = "pointer";
     rect.addEventListener("click", () => {
-      onSelectEntity(selectedEntityId === item.entityId ? null : item.entityId);
+      onSelectSubject(selectedSubjectId === item.subjectId ? null : item.subjectId);
     });
   });
 

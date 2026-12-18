@@ -3,12 +3,11 @@ from datetime import datetime, timedelta
 import logging
 import threading
 
+from .activities import rebuild_day_activities, title_pending_activities
 from .config import AppConfig
 from .db import connect_rw, get_watermark, replace_window
-from .diary import write_day_diary
-from .entities import resolve_unseen_identifiers
 from .llm import OllamaGateway
-from .segments import label_pending_segments, rebuild_day_segments
+from .subjects import resolve_unseen_identifiers
 from .sources import (
     ActivityWatchSource,
     AgySource,
@@ -23,7 +22,7 @@ from .tz import UTC, logical_day_bounds, logical_day_for_dt
 log = logging.getLogger(__name__)
 
 
-class PipelineRunner:
+class Pipeline:
     def __init__(self, cfg: AppConfig, llm: OllamaGateway | None = None):
         self._cfg = cfg
         self._llm = llm if llm is not None else OllamaGateway(cfg)
@@ -99,23 +98,20 @@ class PipelineRunner:
         }
         return touched_days
 
-    def post_process_days(self, days: list[str], write_diaries: bool = True) -> None:
+    def build_days(self, days: list[str]) -> list[int]:
         if not days:
-            return
+            return []
+        activity_ids: list[int] = []
         with self._write_lock:
             conn = connect_rw(self._cfg.db_path)
             try:
                 resolve_unseen_identifiers(conn, self._llm)
                 for day_str in sorted(set(days)):
-                    rebuild_day_segments(conn, day_str, self._cfg.tz, self._cfg.day_boundary_hour)
-                    label_pending_segments(conn, self._llm, day_str=day_str)
-                    if write_diaries:
-                        try:
-                            write_day_diary(conn, day_str, self._cfg.diary_dir, self._llm)
-                        except Exception as exc:
-                            log.warning("Diary generation skipped for %s: %s", day_str, exc)
+                    activity_ids += rebuild_day_activities(conn, day_str, self._cfg.tz, self._cfg.day_boundary_hour)
+                    title_pending_activities(conn, self._llm, day_str=day_str)
             finally:
                 conn.close()
+        return activity_ids
 
     def ingest_day(self, day_str: str) -> list[str]:
         start_utc, end_utc = logical_day_bounds(day_str, self._cfg.tz, self._cfg.day_boundary_hour)
@@ -129,24 +125,8 @@ class PipelineRunner:
                 touched.add(d)
         if not touched:
             touched.add(day_str)
-        self.post_process_days(sorted(touched), write_diaries=True)
+        self.build_days(sorted(touched))
         return sorted(touched)
-
-    def rebuild_day(self, day_str: str, write_diaries: bool = False) -> list[int]:
-        with self._write_lock:
-            conn = connect_rw(self._cfg.db_path)
-            try:
-                resolve_unseen_identifiers(conn, self._llm)
-                ids = rebuild_day_segments(conn, day_str, self._cfg.tz, self._cfg.day_boundary_hour)
-                label_pending_segments(conn, self._llm, day_str=day_str)
-                if write_diaries:
-                    try:
-                        write_day_diary(conn, day_str, self._cfg.diary_dir, self._llm)
-                    except Exception as exc:
-                        log.warning("Diary generation skipped for %s: %s", day_str, exc)
-                return ids
-            finally:
-                conn.close()
 
     def run_incremental(self, only: set[str] | None = None) -> list[str]:
         now_utc = datetime.now(UTC)
@@ -170,16 +150,11 @@ class PipelineRunner:
             for d in self.ingest_window(src, win_start, now_utc):
                 touched.add(d)
 
-        today_str = logical_day_for_dt(now_utc, self._cfg.tz, self._cfg.day_boundary_hour)
-        completed_days = [d for d in sorted(touched) if d < today_str]
-        if touched:
-            self.post_process_days(sorted(touched), write_diaries=False)
-            if completed_days:
-                self.post_process_days(completed_days, write_diaries=True)
+        self.build_days(sorted(touched))
         return sorted(touched)
 
 
-async def scheduler_loop(runner: PipelineRunner, cfg: AppConfig, stop_event: asyncio.Event) -> None:
+async def scheduler_loop(runner: Pipeline, cfg: AppConfig, stop_event: asyncio.Event) -> None:
     await asyncio.to_thread(runner.run_incremental)
     pc_sources = {"activitywatch", "git", "claude_code", "agy"}
     iphone_sources = {"iphone_health", "iphone_social"}

@@ -1,8 +1,8 @@
 import { fetchDashboard } from "../api";
-import { addDays, CATEGORY_COLORS, formatDuration } from "../format";
+import { addDays, CATEGORY_COLORS, formatDuration, formatOffsetTick } from "../format";
 import type { DashboardResponse, HealthInfo } from "../types";
-import { renderCategoryChart, renderEntityChart } from "./BreakdownCharts";
-import { openSegmentDrawer } from "./SegmentDrawer";
+import { renderCategoryChart, renderSubjectChart } from "./BreakdownCharts";
+import { openActivityDrawer } from "./ActivityDrawer";
 import { renderSleepPanel } from "./SleepPanel";
 import { renderTimelinePlot } from "./TimelinePlot";
 
@@ -15,7 +15,7 @@ export class DashboardView {
   private startDay: string;
   private endDay: string;
   private category = "";
-  private entityId: number | null = null;
+  private subjectId: number | null = null;
   private zoomDomain: [number, number] = [0, 24];
   private tooltipEl: HTMLElement;
   private lastData: DashboardResponse | null = null;
@@ -83,18 +83,18 @@ export class DashboardView {
             .join("")}
         </select>
 
-        <select id="filter-entity">
-          <option value="">All entities</option>
-          ${(this.lastData?.filter_entities ?? [])
+        <select id="filter-subject">
+          <option value="">All subjects</option>
+          ${(this.lastData?.filter_subjects ?? [])
             .map(
               (e) =>
-                `<option value="${e.entity_id}" ${this.entityId === e.entity_id ? "selected" : ""}>${e.entity_name}</option>`
+                `<option value="${e.subject_id}" ${this.subjectId === e.subject_id ? "selected" : ""}>${e.subject}</option>`
             )
             .join("")}
         </select>
 
         ${
-          this.category || this.entityId != null
+          this.category || this.subjectId != null
             ? `<button class="btn" id="clear-filters">Clear filters</button>`
             : ""
         }
@@ -105,8 +105,8 @@ export class DashboardView {
       <div class="card">
         <div class="card-header">
           <div>
-            <div class="card-title">Segment Timeline</div>
-            <div class="card-sub" id="timeline-sub">04:00 to 04:00 · Shift/Ctrl+Scroll to zoom · Click a segment to inspect or relabel</div>
+            <div class="card-title">Activity Timeline</div>
+            <div class="card-sub" id="timeline-sub">${formatOffsetTick(0, this.health.day_boundary_hour)} to ${formatOffsetTick(0, this.health.day_boundary_hour)} · Shift/Ctrl+Scroll to zoom · Click an activity to inspect or retitle</div>
           </div>
           <div class="btn-group">
             <button data-zoom="0,24">24h</button>
@@ -129,10 +129,10 @@ export class DashboardView {
         </div>
         <div class="card">
           <div class="card-header">
-            <div class="card-title">Totals by Entity</div>
+            <div class="card-title">Totals by Subject</div>
             <div class="card-sub">Click a bar to filter</div>
           </div>
-          <div id="entity-chart" class="plot-wrap"></div>
+          <div id="subject-chart" class="plot-wrap"></div>
         </div>
       </div>
 
@@ -144,7 +144,6 @@ export class DashboardView {
         <div id="sleep-panel"></div>
       </div>
 
-      <div id="diary-panel"></div>
     `;
 
     this.root.querySelectorAll("[data-preset]").forEach((btn) => {
@@ -173,15 +172,15 @@ export class DashboardView {
       void this.load();
     });
 
-    this.root.querySelector("#filter-entity")?.addEventListener("change", (ev) => {
+    this.root.querySelector("#filter-subject")?.addEventListener("change", (ev) => {
       const val = (ev.target as HTMLSelectElement).value;
-      this.entityId = val ? Number(val) : null;
+      this.subjectId = val ? Number(val) : null;
       void this.load();
     });
 
     this.root.querySelector("#clear-filters")?.addEventListener("click", () => {
       this.category = "";
-      this.entityId = null;
+      this.subjectId = null;
       this.renderShell();
       void this.load();
     });
@@ -200,23 +199,22 @@ export class DashboardView {
       start: this.startDay,
       end: this.endDay,
       category: this.category || undefined,
-      entity_id: this.entityId,
+      subject_id: this.subjectId,
     });
     this.lastData = data;
-    const entitySelect = this.root.querySelector("#filter-entity") as HTMLSelectElement | null;
-    if (entitySelect) {
-      entitySelect.innerHTML =
-        `<option value="">All entities</option>` +
-        data.filter_entities
+    const subjectSelect = this.root.querySelector("#filter-subject") as HTMLSelectElement | null;
+    if (subjectSelect) {
+      subjectSelect.innerHTML =
+        `<option value="">All subjects</option>` +
+        data.filter_subjects
           .map(
             (e) =>
-              `<option value="${e.entity_id}" ${this.entityId === e.entity_id ? "selected" : ""}>${e.entity_name}</option>`
+              `<option value="${e.subject_id}" ${this.subjectId === e.subject_id ? "selected" : ""}>${e.subject}</option>`
           )
           .join("");
     }
     this.renderKpis(data);
     this.renderCharts();
-    this.renderDiaries(data);
   }
 
   private renderKpis(data: DashboardResponse): void {
@@ -262,7 +260,7 @@ export class DashboardView {
       <div class="kpi-card">
         <div class="kpi-label">AI Sessions</div>
         <div class="kpi-value">${totalAi != null ? totalAi : "—"}</div>
-        <div class="kpi-sub">${data.segments.length} segments shown</div>
+        <div class="kpi-sub">${data.activities.length} activities shown</div>
       </div>
     `;
   }
@@ -276,15 +274,15 @@ export class DashboardView {
         endDay: this.endDay,
         today: this.health.today,
         boundaryHour: this.health.day_boundary_hour,
-        segments: this.lastData.segments,
+        activities: this.lastData.activities,
         coverage: this.lastData.coverage,
         zoomDomain: this.zoomDomain,
         onZoomChange: (next) => {
           this.zoomDomain = next;
           this.renderCharts();
         },
-        onSelectSegment: (id) => {
-          void openSegmentDrawer(document.body, id, () => void this.load());
+        onSelectActivity: (id) => {
+          void openActivityDrawer(document.body, id, () => void this.load());
         },
         tooltipEl: this.tooltipEl,
       });
@@ -320,10 +318,10 @@ export class DashboardView {
       });
     }
 
-    const entEl = this.root.querySelector("#entity-chart") as HTMLElement | null;
-    if (entEl) {
-      renderEntityChart(entEl, this.lastData.entity_totals, this.entityId, (id) => {
-        this.entityId = id;
+    const subjectEl = this.root.querySelector("#subject-chart") as HTMLElement | null;
+    if (subjectEl) {
+      renderSubjectChart(subjectEl, this.lastData.subject_totals, this.subjectId, (id) => {
+        this.subjectId = id;
         this.renderShell();
         void this.load();
       });
@@ -334,33 +332,4 @@ export class DashboardView {
       renderSleepPanel(sleepEl, this.lastData.days);
     }
   }
-
-  private renderDiaries(data: DashboardResponse): void {
-    const el = this.root.querySelector("#diary-panel");
-    if (!el) return;
-    if (!data.diaries.length) {
-      el.innerHTML = "";
-      return;
-    }
-    el.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title">Daily Diaries (${data.diaries.length})</div>
-        </div>
-        ${data.diaries
-          .map(
-            (d) => `
-          <details style="margin-bottom:10px" ${data.diaries.length === 1 ? "open" : ""}>
-            <summary style="cursor:pointer;font-weight:500;font-size:13px">${d.logical_day}</summary>
-            <div style="white-space:pre-wrap;color:#cbd5e1;font-size:13px;line-height:1.6;margin-top:8px">${escapeHtml(d.content)}</div>
-          </details>`
-          )
-          .join("")}
-      </div>
-    `;
-  }
-}
-
-function escapeHtml(raw: string): string {
-  return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

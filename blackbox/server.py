@@ -13,13 +13,13 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .activities import get_activity_detail
 from .ask import stream_ask
 from .config import AppConfig, load_config
 from .db import connect_ro, connect_rw, init_db
-from .entities import list_entities, reassign_alias, update_entity
 from .llm import OllamaGateway
-from .scheduler import PipelineRunner, scheduler_loop
-from .segments import get_segment_detail
+from .pipeline import Pipeline, scheduler_loop
+from .subjects import list_subjects, reassign_alias, update_subject
 from .tz import UTC, logical_day_for_dt
 
 log = logging.getLogger(__name__)
@@ -31,18 +31,18 @@ class AskRequest(BaseModel):
     question: str
 
 
-class SegmentPatch(BaseModel):
-    label: str
+class ActivityPatch(BaseModel):
+    title: str
 
 
-class EntityUpdate(BaseModel):
+class SubjectUpdate(BaseModel):
     name: str | None = None
     type: str | None = None
     category: str | None = None
 
 
 class AliasUpdate(BaseModel):
-    entity_id: int | None = None
+    subject_id: int | None = None
     name: str | None = None
     type: str | None = None
     category: str | None = None
@@ -59,10 +59,10 @@ def _valid_date(raw: str) -> str:
         raise HTTPException(status_code=400, detail=f"Invalid date: {raw}") from exc
 
 
-def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = None) -> FastAPI:
+def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> FastAPI:
     config = cfg or load_config()
     llm = OllamaGateway(config)
-    pipe = runner or PipelineRunner(config, llm=llm)
+    pipe = runner or Pipeline(config, llm=llm)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -104,7 +104,7 @@ def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = Non
         conn = connect_ro(config.db_path)
         try:
             ev_count = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-            seg_count = conn.execute("SELECT COUNT(*) FROM segments").fetchone()[0]
+            activity_count = conn.execute("SELECT COUNT(*) FROM activities").fetchone()[0]
             wm_rows = conn.execute(
                 "SELECT source, MAX(end) AS watermark FROM coverage GROUP BY source ORDER BY source"
             ).fetchall()
@@ -118,7 +118,7 @@ def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = Non
             "day_boundary_hour": config.day_boundary_hour,
             "today": today,
             "events": ev_count,
-            "segments": seg_count,
+            "activities": activity_count,
             "watermarks": watermarks,
             "scheduler": pipe.status,
         }
@@ -128,7 +128,7 @@ def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = Non
         start: str | None = Query(default=None),
         end: str | None = Query(default=None),
         category: str | None = Query(default=None),
-        entity_id: int | None = Query(default=None),
+        subject_id: int | None = Query(default=None),
     ):
         today = logical_day_for_dt(datetime.now(UTC), config.tz, config.day_boundary_hour)
         start_day = _valid_date(start) if start else (date.fromisoformat(today) - timedelta(days=6)).isoformat()
@@ -146,20 +146,20 @@ def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = Non
                 ).fetchall()
             ]
 
-            seg_clauses = ["logical_day >= ?", "logical_day <= ?"]
-            seg_params: list = [start_day, end_day]
+            act_clauses = ["logical_day >= ?", "logical_day <= ?"]
+            act_params: list = [start_day, end_day]
             if category:
-                seg_clauses.append("primary_category = ?")
-                seg_params.append(category)
-            if entity_id is not None:
-                seg_clauses.append("primary_entity_id = ?")
-                seg_params.append(entity_id)
+                act_clauses.append("category = ?")
+                act_params.append(category)
+            if subject_id is not None:
+                act_clauses.append("main_subject_id = ?")
+                act_params.append(subject_id)
 
-            segments = [
+            activities = [
                 dict(r)
                 for r in conn.execute(
-                    f"SELECT * FROM v_segments WHERE {' AND '.join(seg_clauses)} ORDER BY start ASC",
-                    seg_params,
+                    f"SELECT * FROM v_activities WHERE {' AND '.join(act_clauses)} ORDER BY start ASC",
+                    act_params,
                 ).fetchall()
             ]
 
@@ -176,20 +176,20 @@ def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = Non
             if category:
                 ev_clauses.append("category = ?")
                 ev_params.append(category)
-            if entity_id is not None:
-                ev_clauses.append("entity_id = ?")
-                ev_params.append(entity_id)
+            if subject_id is not None:
+                ev_clauses.append("subject_id = ?")
+                ev_params.append(subject_id)
 
-            entity_totals = [
+            subject_totals = [
                 dict(r)
                 for r in conn.execute(
                     f"""
-                    SELECT entity_id, entity_name, entity_type, category,
+                    SELECT subject_id, subject, subject_type, category,
                            ROUND(SUM(duration_secs), 1) AS total_secs,
                            COUNT(*) AS event_count
                     FROM v_events
                     WHERE {' AND '.join(ev_clauses)}
-                    GROUP BY entity_id, entity_name, entity_type, category
+                    GROUP BY subject_id, subject, subject_type, category
                     ORDER BY total_secs DESC
                     LIMIT 25
                     """,
@@ -199,9 +199,9 @@ def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = Non
 
             cat_clauses = ["logical_day >= ?", "logical_day <= ?", "(source = 'activitywatch' OR kind = 'workout')"]
             cat_params: list = [start_day, end_day]
-            if entity_id is not None:
-                cat_clauses.append("entity_id = ?")
-                cat_params.append(entity_id)
+            if subject_id is not None:
+                cat_clauses.append("subject_id = ?")
+                cat_params.append(subject_id)
 
             category_totals = [
                 dict(r)
@@ -217,23 +217,15 @@ def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = Non
                 ).fetchall()
             ]
 
-            filter_entities = [
+            filter_subjects = [
                 dict(r)
                 for r in conn.execute(
                     """
-                    SELECT DISTINCT entity_id, entity_name, category
+                    SELECT DISTINCT subject_id, subject, category
                     FROM v_events
-                    WHERE logical_day >= ? AND logical_day <= ? AND entity_id IS NOT NULL
-                    ORDER BY entity_name ASC
+                    WHERE logical_day >= ? AND logical_day <= ? AND subject_id IS NOT NULL
+                    ORDER BY subject ASC
                     """,
-                    (start_day, end_day),
-                ).fetchall()
-            ]
-
-            diaries = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT logical_day, content, updated_at FROM diaries WHERE logical_day >= ? AND logical_day <= ? ORDER BY logical_day DESC",
                     (start_day, end_day),
                 ).fetchall()
             ]
@@ -244,70 +236,69 @@ def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = Non
             "start": start_day,
             "end": end_day,
             "days": days,
-            "segments": segments,
+            "activities": activities,
             "coverage": coverage,
-            "entity_totals": entity_totals,
+            "subject_totals": subject_totals,
             "category_totals": category_totals,
-            "filter_entities": filter_entities,
-            "diaries": diaries,
+            "filter_subjects": filter_subjects,
         }
 
-    @app.get("/api/segments/{segment_id}")
-    def segment_detail(segment_id: int):
+    @app.get("/api/activities/{activity_id}")
+    def activity_detail(activity_id: int):
         conn = connect_ro(config.db_path)
         try:
-            detail = get_segment_detail(conn, segment_id)
+            detail = get_activity_detail(conn, activity_id)
         finally:
             conn.close()
         if not detail:
-            raise HTTPException(status_code=404, detail="Segment not found")
+            raise HTTPException(status_code=404, detail="Activity not found")
         return detail
 
-    @app.patch("/api/segments/{segment_id}")
-    def patch_segment(segment_id: int, body: SegmentPatch):
-        label = body.label.strip()
-        if not label:
-            raise HTTPException(status_code=400, detail="Label cannot be empty")
+    @app.patch("/api/activities/{activity_id}")
+    def patch_activity(activity_id: int, body: ActivityPatch):
+        title = body.title.strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="Title cannot be empty")
         conn = connect_rw(config.db_path)
         try:
-            row = conn.execute("SELECT id, logical_day, primary_fallback_name FROM segments WHERE id = ?", (segment_id,)).fetchone()
+            row = conn.execute("SELECT id, logical_day, main_fallback_name FROM activities WHERE id = ?", (activity_id,)).fetchone()
             if not row:
-                raise HTTPException(status_code=404, detail="Segment not found")
+                raise HTTPException(status_code=404, detail="Activity not found")
             with conn:
                 conn.execute(
-                    "UPDATE segments SET label = ?, label_source = 'user' WHERE id = ?",
-                    (label, segment_id),
+                    "UPDATE activities SET title = ?, title_source = 'user' WHERE id = ?",
+                    (title, activity_id),
                 )
                 conn.execute(
-                    "DELETE FROM fts_search WHERE doc_type = 'segment' AND doc_id = ?",
-                    (str(segment_id),),
+                    "DELETE FROM fts_search WHERE doc_type = 'activity' AND doc_id = ?",
+                    (str(activity_id),),
                 )
                 conn.execute(
                     "INSERT INTO fts_search (doc_type, doc_id, logical_day, source, title, body) VALUES (?, ?, ?, ?, ?, ?)",
-                    ("segment", str(segment_id), row["logical_day"], "segments", row["primary_fallback_name"], label),
+                    ("activity", str(activity_id), row["logical_day"], "activities", row["main_fallback_name"], title),
                 )
-            updated = conn.execute("SELECT * FROM v_segments WHERE id = ?", (segment_id,)).fetchone()
+            updated = conn.execute("SELECT * FROM v_activities WHERE id = ?", (activity_id,)).fetchone()
             return dict(updated)
         finally:
             conn.close()
 
-    @app.get("/api/entities")
-    def get_entities():
+    @app.get("/api/subjects")
+    def get_subjects():
         conn = connect_ro(config.db_path)
         try:
-            return {"entities": list_entities(conn)}
+            return {"subjects": list_subjects(conn)}
         finally:
             conn.close()
 
-    @app.put("/api/entities/{entity_id}")
-    def put_entity(entity_id: int, body: EntityUpdate):
+    @app.put("/api/subjects/{subject_id}")
+    def put_subject(subject_id: int, body: SubjectUpdate):
         conn = connect_rw(config.db_path)
         try:
-            updated = update_entity(conn, entity_id, name=body.name, etype=body.type, category=body.category)
+            updated = update_subject(conn, subject_id, name=body.name, etype=body.type, category=body.category)
         finally:
             conn.close()
         if not updated:
-            raise HTTPException(status_code=404, detail="Entity not found")
+            raise HTTPException(status_code=404, detail="Subject not found")
         return updated
 
     @app.put("/api/aliases/{identifier:path}")
@@ -317,7 +308,7 @@ def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = Non
             result = reassign_alias(
                 conn,
                 identifier,
-                entity_id=body.entity_id,
+                subject_id=body.subject_id,
                 name=body.name,
                 etype=body.type,
                 category=body.category,
@@ -327,21 +318,6 @@ def create_app(cfg: AppConfig | None = None, runner: PipelineRunner | None = Non
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         finally:
             conn.close()
-
-    @app.get("/api/diary/{day_str}")
-    def get_diary(day_str: str):
-        day = _valid_date(day_str)
-        conn = connect_ro(config.db_path)
-        try:
-            row = conn.execute("SELECT logical_day, content, updated_at FROM diaries WHERE logical_day = ?", (day,)).fetchone()
-            if row:
-                return dict(row)
-        finally:
-            conn.close()
-        path = config.diary_dir / f"{day}.md"
-        if path.is_file():
-            return {"logical_day": day, "content": path.read_text(encoding="utf-8"), "updated_at": ""}
-        raise HTTPException(status_code=404, detail="Diary not found")
 
     @app.post("/api/ingest")
     async def trigger_ingest(body: IngestRequest):
