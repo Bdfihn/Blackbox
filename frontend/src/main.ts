@@ -1,6 +1,6 @@
 import "./style.css";
 import { fetchHealth } from "./api";
-import { AskView } from "./components/AskView";
+import { AskPanel, SPARKLE } from "./components/AskPanel";
 import { DashboardView } from "./components/Dashboard";
 import { mountSettings } from "./components/SettingsView";
 import type { HealthInfo } from "./types";
@@ -28,18 +28,25 @@ async function bootstrap(): Promise<void> {
         <h1>Blackbox</h1>
         <span class="status-pill">${health.events.toLocaleString()} events · ${health.activities.toLocaleString()} activities · ${health.timezone}</span>
       </div>
-      <nav class="nav-tabs">
-        <button class="nav-btn active" data-tab="dashboard">Dashboard</button>
-        <button class="nav-btn" data-tab="ask">Ask</button>
-        <button class="nav-btn" data-tab="settings">Settings</button>
-      </nav>
+      <div class="topbar-right">
+        <nav class="nav-tabs">
+          <button class="nav-btn active" data-tab="dashboard">Dashboard</button>
+          <button class="nav-btn" data-tab="settings">Settings</button>
+        </nav>
+        <button class="ai-btn" id="ask-toggle" aria-label="Ask" title="Ask">${SPARKLE}</button>
+      </div>
     </header>
-    <main class="container" id="main-view"></main>
+    <div class="shell">
+      <main class="container" id="main-view"></main>
+      <aside class="ask-panel" id="ask-panel"></aside>
+    </div>
   `;
 
   const mainView = document.getElementById("main-view") as HTMLElement;
   const dash = new DashboardView(mainView, health, tooltip);
-  const ask = new AskView(mainView);
+  const ask = new AskPanel(document.getElementById("ask-panel") as HTMLElement);
+  ask.mount();
+  document.getElementById("ask-toggle")?.addEventListener("click", () => ask.setOpen(!ask.isOpen()));
 
   await dash.mount();
 
@@ -47,10 +54,7 @@ async function bootstrap(): Promise<void> {
     btn.addEventListener("click", () => {
       app.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      const tab = btn.getAttribute("data-tab");
-      if (tab === "ask") {
-        ask.mount();
-      } else if (tab === "settings") {
+      if (btn.getAttribute("data-tab") === "settings") {
         void mountSettings(mainView);
       } else {
         void dash.mount();

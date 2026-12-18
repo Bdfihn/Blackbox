@@ -8,6 +8,7 @@
   --accent: #3b82f6;
   --danger: #ef4444;
   --ok: #22c55e;
+  --topbar-h: 58px;
 }
 
 [class^="plot-"] {
@@ -28,6 +29,7 @@ body {
 }
 
 .topbar {
+  height: var(--topbar-h);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -317,58 +319,255 @@ select {
   font-size: 12px;
 }
 
-.ask-wrap {
-  max-width: 920px;
-  margin: 0 auto;
-}
-
-.ask-form {
+.topbar-right {
   display: flex;
-  gap: 10px;
-  margin-bottom: 12px;
+  align-items: center;
+  gap: 12px;
 }
 
-.ask-form input {
-  flex: 1;
-  padding: 12px 14px;
-  font-size: 14px;
-}
-
-.ask-form button {
-  padding: 12px 20px;
-  background: var(--accent);
-  color: #fff;
-  border: none;
-  border-radius: 8px;
-  font-weight: 500;
+.ai-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
-.ask-form button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.ai-btn .sparkle {
+  width: 16px;
+  height: 16px;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.ai-btn:hover,
+.ai-btn.active {
+  border-color: #4c4f8a;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.14), 0 0 18px rgba(96, 165, 250, 0.18);
+}
+
+.ai-btn:hover .sparkle {
+  transform: rotate(45deg) scale(1.08);
+}
+
+.ai-btn.active .sparkle {
+  transform: rotate(90deg);
+}
+
+.shell {
+  display: flex;
+  align-items: flex-start;
+}
+
+.shell > .container {
+  flex: 1;
+  min-width: 0;
+}
+
+.ask-panel {
+  --panel-w: 420px;
+  position: sticky;
+  top: var(--topbar-h);
+  flex: none;
+  width: 0;
+  height: calc(100vh - var(--topbar-h));
+  overflow: hidden;
+  background: var(--surface);
+  border-left: 1px solid transparent;
+  transition: width 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.32s;
+}
+
+.ask-panel.wide {
+  --panel-w: min(760px, 52vw);
+}
+
+.ask-panel.open {
+  width: var(--panel-w);
+  border-left-color: var(--border);
+}
+
+.ask-inner {
+  width: var(--panel-w);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  transition: width 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.ask-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ask-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ask-head-title .sparkle {
+  width: 15px;
+  height: 15px;
+}
+
+.ask-head-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.ask-head-actions svg,
+.ask-compose svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ask-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  scroll-behavior: smooth;
+}
+
+.ask-empty {
+  padding: 40px 4px 0;
+  text-align: center;
+  animation: rise 0.35s ease-out;
+}
+
+.ask-empty-mark .sparkle {
+  width: 34px;
+  height: 34px;
+  animation: sparkle-float 4s ease-in-out infinite;
+}
+
+@keyframes sparkle-float {
+  50% {
+    transform: translateY(-4px) rotate(12deg);
+  }
+}
+
+.ask-empty-text {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 12px 0 18px;
+}
+
+.ask-empty .chip-row {
+  flex-direction: column;
+  align-items: stretch;
 }
 
 .chip-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 20px;
 }
 
 .chip {
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--muted);
-  padding: 5px 11px;
-  border-radius: 999px;
-  font-size: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  text-align: left;
   cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, transform 0.15s;
 }
 
 .chip:hover {
   color: var(--text);
   border-color: #444b5a;
+  transform: translateY(-1px);
+}
+
+.turn + .turn {
+  margin-top: 28px;
+}
+
+.q-bubble {
+  margin-left: auto;
+  width: fit-content;
+  max-width: 85%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px 14px 4px 14px;
+  padding: 9px 13px;
+  font-size: 13.5px;
+  margin-bottom: 14px;
+  animation: rise 0.25s ease-out;
+}
+
+.ask-compose {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 12px;
+  padding: 6px 6px 6px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.ask-compose:focus-within {
+  border-color: #3f4a63;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+}
+
+.ask-compose input[type="text"] {
+  flex: 1;
+  background: none;
+  border: 0;
+  padding: 6px 0;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.ask-compose button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.ask-compose button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.ask-compose button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ask-error {
+  color: var(--danger);
+}
+
+.tool-card .plot-wrap svg {
+  max-width: 100%;
+  height: auto;
 }
 
 .tool-card {
@@ -1004,4 +1203,72 @@ select {
 
 .source-table tr:last-child td {
   border-bottom: 0;
+}
+
+.card,
+.kpi-card,
+.controls-bar {
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.card:hover,
+.kpi-card:hover {
+  border-color: #313644;
+}
+
+.nav-btn,
+.btn-group button,
+.icon-btn,
+.range-label,
+.legend-item {
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.entering > * {
+  animation: rise 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.entering > :nth-child(2) {
+  animation-delay: 0.05s;
+}
+
+.entering > :nth-child(3) {
+  animation-delay: 0.1s;
+}
+
+.entering > :nth-child(4) {
+  animation-delay: 0.15s;
+}
+
+.plot-wrap > svg,
+.plot-wrap > figure,
+#sleep-panel > * {
+  animation: fade-in 0.35s ease-out;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.container .plot-wrap,
+.container #sleep-panel {
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+
+.is-loading .plot-wrap,
+.is-loading #sleep-panel {
+  opacity: 0.45;
+  filter: saturate(0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

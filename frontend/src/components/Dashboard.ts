@@ -19,6 +19,8 @@ export class DashboardView {
   private subjectCategory = "";
   private tooltipEl: HTMLElement;
   private lastData: DashboardResponse | null = null;
+  private requestId = 0;
+  private resizeObserver: ResizeObserver | null = null;
 
   constructor(root: HTMLElement, health: HealthInfo, tooltipEl: HTMLElement) {
     this.root = root;
@@ -30,7 +32,37 @@ export class DashboardView {
 
   async mount(): Promise<void> {
     this.renderShell();
+    this.root.classList.add("entering");
+    window.setTimeout(() => this.root.classList.remove("entering"), 900);
+    this.watchWidth();
     await this.load();
+  }
+
+  private watchWidth(): void {
+    this.resizeObserver?.disconnect();
+    let width = this.root.clientWidth;
+    let timer = 0;
+    this.resizeObserver = new ResizeObserver(() => {
+      if (Math.abs(this.root.clientWidth - width) < 8) return;
+      width = this.root.clientWidth;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (this.root.querySelector("#timeline-plot")) this.renderCharts();
+      }, 180);
+    });
+    this.resizeObserver.observe(this.root);
+  }
+
+  private updateControls(): void {
+    this.root.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-preset") === this.preset);
+    });
+    const label = this.root.querySelector("#range-label");
+    if (label) label.textContent = formatRangeLabel(this.startDay, this.endDay, Number(this.health.today.slice(0, 4)));
+    const next = this.root.querySelector("#step-next") as HTMLButtonElement | null;
+    if (next) next.disabled = this.endDay >= this.health.today;
+    const select = this.root.querySelector("#filter-category") as HTMLSelectElement | null;
+    if (select) select.value = this.category;
   }
 
   private applyPreset(preset: Preset): void {
@@ -46,7 +78,7 @@ export class DashboardView {
       this.endDay = anchor;
       this.startDay = addDays(anchor, -29);
     }
-    this.renderShell();
+    this.updateControls();
     void this.load();
   }
 
@@ -59,7 +91,7 @@ export class DashboardView {
   private setRange(start: string, end: string): void {
     this.startDay = start;
     this.endDay = end;
-    this.renderShell();
+    this.updateControls();
     void this.load();
   }
 
@@ -67,23 +99,23 @@ export class DashboardView {
     this.root.innerHTML = `
       <div class="controls-bar">
         <div class="btn-group">
-          <button data-preset="day" class="${this.preset === "day" ? "active" : ""}">Day</button>
-          <button data-preset="week" class="${this.preset === "week" ? "active" : ""}">Week</button>
-          <button data-preset="month" class="${this.preset === "month" ? "active" : ""}">Month</button>
-          <button data-preset="custom" class="${this.preset === "custom" ? "active" : ""}">Custom</button>
+          <button data-preset="day">Day</button>
+          <button data-preset="week">Week</button>
+          <button data-preset="month">Month</button>
+          <button data-preset="custom">Custom</button>
         </div>
 
         <div class="range-nav">
           <button class="icon-btn" id="step-prev" aria-label="Earlier">${CHEVRON_LEFT}</button>
-          <button class="range-label" id="range-label">${formatRangeLabel(this.startDay, this.endDay, Number(this.health.today.slice(0, 4)))}</button>
-          <button class="icon-btn" id="step-next" aria-label="Later" ${this.endDay >= this.health.today ? "disabled" : ""}>${CHEVRON_RIGHT}</button>
+          <button class="range-label" id="range-label"></button>
+          <button class="icon-btn" id="step-next" aria-label="Later">${CHEVRON_RIGHT}</button>
         </div>
 
         <select id="filter-category">
           <option value="">All categories</option>
           ${Object.keys(CATEGORY_COLORS)
             .filter((c) => c !== "uncategorized")
-            .map((c) => `<option value="${c}" ${this.category === c ? "selected" : ""}>${c}</option>`)
+            .map((c) => `<option value="${c}">${c}</option>`)
             .join("")}
         </select>
       </div>
@@ -121,6 +153,7 @@ export class DashboardView {
 
     `;
 
+    this.updateControls();
     this.root.querySelectorAll("[data-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.applyPreset(btn.getAttribute("data-preset") as Preset);
@@ -148,14 +181,21 @@ export class DashboardView {
   }
 
   async load(): Promise<void> {
-    const data = await fetchDashboard({
-      start: this.startDay,
-      end: this.endDay,
-      category: this.category || undefined,
-      subjectCategory: this.subjectCategory || undefined,
-    });
-    this.lastData = data;
-    this.renderCharts();
+    const id = ++this.requestId;
+    this.root.classList.add("is-loading");
+    try {
+      const data = await fetchDashboard({
+        start: this.startDay,
+        end: this.endDay,
+        category: this.category || undefined,
+        subjectCategory: this.subjectCategory || undefined,
+      });
+      if (id !== this.requestId) return;
+      this.lastData = data;
+      this.renderCharts();
+    } finally {
+      if (id === this.requestId) this.root.classList.remove("is-loading");
+    }
   }
 
   private renderCharts(): void {
@@ -191,7 +231,7 @@ export class DashboardView {
         item.addEventListener("click", () => {
           const cat = item.getAttribute("data-cat") || "";
           this.category = this.category === cat ? "" : cat;
-          this.renderShell();
+          this.updateControls();
           void this.load();
         });
       });

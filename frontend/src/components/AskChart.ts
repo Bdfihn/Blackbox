@@ -70,7 +70,7 @@ export function renderToolResultBlock(container: HTMLElement, event: AskStreamEv
             })()
           : [];
       const plot = Plot.plot({
-        width: Math.max(420, container.clientWidth ? container.clientWidth - 40 : 720),
+        width: Math.max(260, container.clientWidth ? container.clientWidth - 30 : 380),
         height: 260,
         marginLeft: 56,
         marginBottom: 38,
@@ -118,7 +118,7 @@ export function renderToolResultBlock(container: HTMLElement, event: AskStreamEv
         });
         return obj;
       });
-      const width = Math.max(420, container.clientWidth ? container.clientWidth - 40 : 720);
+      const width = Math.max(260, container.clientWidth ? container.clientWidth - 30 : 380);
       let plot: SVGSVGElement | HTMLElement;
       if (spec.type === "hbar") {
         const top = objects.slice(0, 20);
