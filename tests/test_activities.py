@@ -136,3 +136,29 @@ def test_titles_that_failed_while_the_model_was_down_are_retried_on_later_passes
     pipeline.run_incremental()
     row = db_conn.execute("SELECT title, title_source FROM activities").fetchone()
     assert (row["title"], row["title_source"]) == ("Editing db.py", "llm")
+
+
+def test_an_activity_keeps_its_id_when_its_day_is_rebuilt(db_conn, test_config):
+    tz = test_config.tz
+    with db_conn:
+        code_id = ensure_subject(db_conn, "VS Code", "app", "coding")
+        upsert_alias(db_conn, "Code.exe", code_id, "rule")
+    t0 = datetime(2026, 7, 1, 15, 0, tzinfo=UTC)
+    window = (t0, t0 + timedelta(hours=2))
+
+    def ingest(minutes):
+        replace_window(
+            db_conn, "activitywatch", *window,
+            [{"start": t0, "end": t0 + timedelta(minutes=minutes), "kind": "window", "identifier": "Code.exe", "metadata": {}}],
+            [window], tz, 4,
+        )
+        rebuild_day_activities(db_conn, "2026-07-01", tz, 4)
+        return [r[0] for r in db_conn.execute("SELECT id FROM activities WHERE logical_day = '2026-07-01'")]
+
+    first = ingest(30)
+    with db_conn:
+        db_conn.execute(
+            "INSERT INTO activities (start, end, logical_day, category, title, title_source) "
+            "VALUES ('2026-07-02T15:00:00Z', '2026-07-02T16:00:00Z', '2026-07-02', 'coding', 'Later', 'user')"
+        )
+    assert ingest(45) == first

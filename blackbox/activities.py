@@ -406,6 +406,22 @@ def rebuild_day_activities(
                 act["title_source"] = ex["title_source"]
                 break
 
+    previous = conn.execute(
+        "SELECT id, start, end, main_subject_id FROM activities WHERE logical_day = ?", (day_str,)
+    ).fetchall()
+    taken: set[int] = set()
+    for act in all_acts:
+        best, best_overlap = None, 0.0
+        for prev in previous:
+            if prev["id"] in taken or prev["main_subject_id"] != act["main_subject_id"]:
+                continue
+            overlap = (min(act["end_dt"], parse_utc(prev["end"])) - max(act["start_dt"], parse_utc(prev["start"]))).total_seconds()
+            if overlap > best_overlap:
+                best, best_overlap = prev["id"], overlap
+        act["id"] = best
+        if best is not None:
+            taken.add(best)
+
     with conn:
         old_ids = [
             str(r["id"])
@@ -424,12 +440,13 @@ def rebuild_day_activities(
             cur = conn.execute(
                 """
                 INSERT INTO activities (
-                    start, end, logical_day, main_subject_id, main_fallback_name,
+                    id, start, end, logical_day, main_subject_id, main_fallback_name,
                     category, side_subjects, details, title, title_source,
                     event_count, focused_secs
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    act["id"],
                     format_utc(act["start_dt"]),
                     format_utc(act["end_dt"]),
                     act["logical_day"],

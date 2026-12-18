@@ -195,6 +195,8 @@ export interface SubjectActivity {
   title: string;
   title_source: string;
   focused_secs: number;
+  own_secs: number;
+  main_subject: string;
   role: "main" | "side";
 }
 

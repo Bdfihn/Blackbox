@@ -120,7 +120,7 @@ def test_moving_an_identifier_rebuilds_past_activities_and_shows_in_subject_deta
     assert [i["identifier"] for i in detail["identifiers"]] == ["mahjong-site"]
     assert detail["identifiers"][0]["range_secs"] == 5400
     assert detail["identifiers"][0]["titles"] == ["Play Mahjong Online Free - American & Chinese Games"]
-    assert [a["role"] for a in detail["activities"]] == ["main"]
+    assert [(a["role"], a["own_secs"]) for a in detail["activities"]] == [("main", 5400)]
 
     reassign_alias(db_conn, "mahjong-site", subject_id=right)
     stale = [r[0] for r in db_conn.execute("SELECT logical_day FROM stale_days")]

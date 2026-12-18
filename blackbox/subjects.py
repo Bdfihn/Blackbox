@@ -285,15 +285,20 @@ def subject_detail(conn: sqlite3.Connection, subject_id: int, start_day: str, en
         dict(r)
         for r in conn.execute(
             """
-            SELECT id, logical_day, start_local, end_local, title, title_source, focused_secs,
-                   CASE WHEN main_subject_id = ? THEN 'main' ELSE 'side' END AS role
+            SELECT id, logical_day, start_local, end_local, title, title_source, focused_secs, main_subject,
+                   CASE WHEN main_subject_id = ? THEN 'main' ELSE 'side' END AS role,
+                   CASE WHEN main_subject_id = ?
+                        THEN focused_secs - COALESCE((SELECT SUM(json_extract(value, '$.duration_secs')) FROM json_each(side_subjects)), 0)
+                        ELSE (SELECT SUM(json_extract(value, '$.duration_secs')) FROM json_each(side_subjects)
+                              WHERE json_extract(value, '$.subject_id') = ?)
+                   END AS own_secs
             FROM v_activities
             WHERE logical_day BETWEEN ? AND ?
               AND (main_subject_id = ? OR EXISTS (
                 SELECT 1 FROM json_each(side_subjects) WHERE json_extract(value, '$.subject_id') = ?))
             ORDER BY start DESC
             """,
-            (subject_id, start_day, end_day, subject_id, subject_id),
+            (subject_id, subject_id, subject_id, start_day, end_day, subject_id, subject_id),
         )
     ]
     return {**dict(row), "identifiers": identifiers, "activities": activities}

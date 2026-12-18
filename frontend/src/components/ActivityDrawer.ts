@@ -236,7 +236,7 @@ export async function openActivityDrawer(
     </div>
 
     <section>
-      <div class="kpi-label">In this activity</div>
+      <div class="drawer-section">In this activity</div>
       <div class="mix-list">
         ${mixRows
           .map(
@@ -251,11 +251,10 @@ export async function openActivityDrawer(
           )
           .join("")}
       </div>
-      <div class="card-sub">Click a subject to see what it's made of or move part of it elsewhere.</div>
     </section>
 
     <section>
-      <div class="kpi-label">What happened</div>
+      <div class="drawer-section">What happened</div>
       <div class="run-list">
         ${runs
           .map(
@@ -319,6 +318,10 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
   }
 
   const rangeSecs = detail.identifiers.reduce((sum, i) => sum + i.range_secs, 0);
+  const minorCount = detail.identifiers.filter((ident, i) => !(ident.range_secs >= 60 || i < 3)).length;
+  const shown = detail.activities.filter((a) => a.role === "main" || a.own_secs >= 60);
+  const brief = detail.activities.filter((a) => a.role === "side" && a.own_secs < 60);
+  const briefSecs = brief.reduce((sum, a) => sum + a.own_secs, 0);
   const rangeText = range.start === range.end ? range.start : `${range.start} to ${range.end}`;
   const reload = () => {
     onChanged();
@@ -339,13 +342,11 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
     </div>
 
     <section>
-      <div class="kpi-label">What it's made of</div>
-      <div class="card-sub" style="margin-bottom:8px">What the sources recorded, with the window titles seen most. Move one if it doesn't belong.</div>
       <div class="ident-list">
         ${detail.identifiers
           .map(
             (ident, i) => `
-          <div class="ident">
+          <div class="ident" ${ident.range_secs >= 60 || i < 3 ? "" : "data-minor hidden"}>
             <div class="ident-main">
               <code class="clip" title="${escapeHtml(ident.identifier)}">${escapeHtml(ident.identifier)}</code>
               ${ident.titles.map((t) => `<span class="run-detail clip" title="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join("")}
@@ -357,28 +358,30 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
           </div>`
           )
           .join("")}
+        ${minorCount ? `<button class="link-btn" data-more>Show ${minorCount} more</button>` : ""}
       </div>
     </section>
 
     <section>
-      <div class="kpi-label">Activities from ${rangeText} (${detail.activities.length})</div>
+      <div class="drawer-section">Activities</div>
       <div class="run-list">
         ${
-          detail.activities.length
-            ? detail.activities
+          shown.length
+            ? shown
                 .map(
                   (a) => `
           <button class="run run-link" data-activity="${a.id}">
             <span class="run-time">${a.logical_day.slice(5)} ${clock(a.start_local)}</span>
             <span class="run-main"><span>${escapeHtml(a.title)}</span>${
-                    a.role === "side" ? `<span class="run-detail">alongside something else</span>` : ""
+                    a.role === "side" ? `<span class="run-detail">during ${escapeHtml(a.main_subject)}</span>` : ""
                   }</span>
-            <span class="num muted">${formatDuration(a.focused_secs)}</span>
+            <span class="num muted">${formatDuration(a.own_secs)}</span>
           </button>`
                 )
                 .join("")
             : `<div class="empty-msg">None in this range.</div>`
         }
+        ${brief.length ? `<div class="card-sub run-note">Also briefly in ${brief.length} more (${formatDuration(briefSecs)})</div>` : ""}
       </div>
     </section>
   `;
@@ -387,6 +390,10 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
   drawer.querySelector("[data-edit]")?.addEventListener("click", () => {
     const row = drawer.querySelector("[data-edit-row]") as HTMLElement;
     row.hidden = !row.hidden;
+  });
+  drawer.querySelector("[data-more]")?.addEventListener("click", (ev) => {
+    drawer.querySelectorAll<HTMLElement>("[data-minor]").forEach((row) => (row.hidden = false));
+    (ev.currentTarget as HTMLElement).remove();
   });
   drawer.querySelector("[data-save]")?.addEventListener("click", async () => {
     const name = (drawer.querySelector("[data-name]") as HTMLInputElement).value.trim();
