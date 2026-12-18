@@ -1,4 +1,4 @@
-import type { AskStreamEvent, DashboardResponse, HealthInfo, ActivityDetail, ActivityRow } from "./types";
+import type { AskStreamEvent, DashboardResponse, HealthInfo, ActivityDetail, ActivityRow, SubjectDetail, SubjectSummary } from "./types";
 
 export async function fetchHealth(): Promise<HealthInfo> {
   const res = await fetch("/api/health");
@@ -94,4 +94,16 @@ export async function fetchSuggestions(): Promise<string[]> {
   const res = await fetch("/api/suggestions");
   if (!res.ok) throw new Error(`Suggestions failed: ${res.status}`);
   return (await res.json()).questions;
+}
+
+export async function fetchSubjectDetail(id: number, start: string, end: string): Promise<SubjectDetail> {
+  const res = await fetch(`/api/subjects/${id}?${new URLSearchParams({ start, end })}`);
+  if (!res.ok) throw new Error(`Failed to fetch subject ${id}`);
+  return res.json();
+}
+
+export async function fetchSubjects(): Promise<SubjectSummary[]> {
+  const res = await fetch("/api/subjects");
+  if (!res.ok) throw new Error("Failed to fetch subjects");
+  return (await res.json()).subjects;
 }

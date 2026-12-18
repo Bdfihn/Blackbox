@@ -1,143 +1,417 @@
-import { fetchActivityDetail, reassignAlias, updateSubject, updateActivityTitle } from "../api";
-import { CATEGORIES, SUBJECT_TYPES, escapeHtml, formatDuration } from "../format";
-import type { ActivityDetail } from "../types";
+import {
+  fetchActivityDetail,
+  fetchSubjectDetail,
+  fetchSubjects,
+  reassignAlias,
+  updateActivityTitle,
+  updateSubject,
+} from "../api";
+import { CATEGORIES, CATEGORY_COLORS, SUBJECT_TYPES, escapeHtml, formatDuration } from "../format";
+import type { ActivityDetail, EventRow, SubjectDetail, SubjectSummary } from "../types";
 
-export async function openActivityDrawer(
-  root: HTMLElement,
-  activityId: number,
-  onChanged: () => void
-): Promise<void> {
+export interface DrawerRange {
+  start: string;
+  end: string;
+}
+
+interface Shell {
+  drawer: HTMLElement;
+  close: () => void;
+}
+
+let current: (() => void) | null = null;
+
+function openShell(): Shell {
+  current?.();
   const backdrop = document.createElement("div");
   backdrop.className = "drawer-backdrop";
-  backdrop.innerHTML = `<div class="drawer"><div class="empty-msg">Loading activity...</div></div>`;
-  root.appendChild(backdrop);
-
+  backdrop.innerHTML = `<div class="drawer"><div class="empty-msg">Loading...</div></div>`;
+  document.body.appendChild(backdrop);
+  const onKey = (ev: KeyboardEvent) => {
+    if (ev.key === "Escape") close();
+  };
+  const close = () => {
+    backdrop.remove();
+    document.removeEventListener("keydown", onKey);
+    if (current === close) current = null;
+  };
   backdrop.addEventListener("click", (ev) => {
-    if (ev.target === backdrop) backdrop.remove();
+    if (ev.target === backdrop) close();
   });
+  document.addEventListener("keydown", onKey);
+  current = close;
+  return { drawer: backdrop.querySelector(".drawer") as HTMLElement, close };
+}
 
+function header(title: string, sub: string, actions: string): string {
+  return `
+    <div class="drawer-head">
+      <div class="drawer-head-text">
+        <div class="drawer-title">${title}</div>
+        <div class="card-sub">${sub}</div>
+      </div>
+      <div class="drawer-actions">${actions}<button class="btn" data-close>Close</button></div>
+    </div>`;
+}
+
+function dot(category: string): string {
+  return `<span class="legend-dot" style="background:${CATEGORY_COLORS[category] ?? CATEGORY_COLORS.other}"></span>`;
+}
+
+function clock(local: string): string {
+  return local.slice(11, 16);
+}
+
+function isBodyReading(ev: EventRow): boolean {
+  return ev.source === "iphone_health" && !ev.kind.startsWith("sleep");
+}
+
+function eventDetail(ev: EventRow): string {
+  try {
+    const meta = JSON.parse(ev.metadata || "{}");
+    const text = String(meta.title || meta.message || meta.summary || "").trim();
+    return text && text !== ev.subject ? text : "";
+  } catch {
+    return "";
+  }
+}
+
+function overlapSecs(ev: EventRow, startMs: number, endMs: number): number {
+  const s = Math.max(Date.parse(ev.start), startMs);
+  const e = Math.min(Date.parse(ev.end), endMs);
+  return Math.max(0, (e - s) / 1000);
+}
+
+interface Run {
+  subjectId: number | null;
+  subject: string;
+  category: string;
+  start: string;
+  end: string;
+  endMs: number;
+  secs: number;
+  kind: string;
+  count: number;
+  detail: string;
+  detailSecs: number;
+  asides: Map<string, Aside>;
+}
+
+interface Aside {
+  secs: number;
+  count: number;
+  kind: string;
+}
+
+const RUN_GAP_MS = 60_000;
+const BLIP_SECS = 300;
+const SOCIAL_KINDS = new Set(["message", "email", "call"]);
+const REJOIN_GAP_MS = 300_000;
+
+function absorb(into: Run, run: Run): void {
+  into.secs += run.secs;
+  into.count += run.count;
+  if (run.endMs > into.endMs) {
+    into.endMs = run.endMs;
+    into.end = run.end;
+  }
+  if (run.detail && run.detailSecs >= into.detailSecs) {
+    into.detail = run.detail;
+    into.detailSecs = run.detailSecs;
+  }
+  run.asides.forEach((aside, name) => addAside(into, name, aside));
+}
+
+function addAside(into: Run, name: string, aside: Aside): void {
+  const prev = into.asides.get(name);
+  into.asides.set(name, prev ? { ...prev, secs: prev.secs + aside.secs, count: prev.count + aside.count } : { ...aside });
+}
+
+function foldBlips(runs: Run[]): Run[] {
+  const out: Run[] = [];
+  for (const run of runs) {
+    const last = out[out.length - 1];
+    const isBlip = SOCIAL_KINDS.has(run.kind) || (run.secs > 0 && run.secs < BLIP_SECS);
+    if (last && isBlip && last.secs > 0) {
+      if (run.subject === last.subject) absorb(last, run);
+      else addAside(last, run.subject, { secs: run.secs, count: run.count, kind: run.kind });
+      continue;
+    }
+    if (last && last.subject === run.subject && Date.parse(`${run.start}Z`) - Date.parse(`${last.end}Z`) <= REJOIN_GAP_MS) {
+      absorb(last, run);
+      continue;
+    }
+    out.push(run);
+  }
+  return out;
+}
+
+function toRuns(events: EventRow[], startMs: number, endMs: number): Run[] {
+  const runs: Run[] = [];
+  for (const ev of events) {
+    const secs = overlapSecs(ev, startMs, endMs);
+    const evEnd = Date.parse(ev.end);
+    const detail = eventDetail(ev);
+    const last = runs[runs.length - 1];
+    if (last && last.subject === ev.subject && Date.parse(ev.start) - last.endMs <= RUN_GAP_MS) {
+      absorb(last, { ...last, secs, count: 1, endMs: evEnd, end: ev.end_local, detail, detailSecs: detail ? secs : -1, asides: new Map() });
+      continue;
+    }
+    runs.push({
+      subjectId: ev.subject_id,
+      subject: ev.subject,
+      category: ev.category,
+      start: ev.start_local,
+      end: ev.end_local,
+      endMs: evEnd,
+      secs,
+      kind: ev.kind,
+      count: 1,
+      detail,
+      detailSecs: detail ? secs : -1,
+      asides: new Map(),
+    });
+  }
+  return foldBlips(runs);
+}
+
+function asideText(run: Run): string {
+  if (!run.asides.size) return "";
+  const parts = [...run.asides.entries()]
+    .sort((a, b) => b[1].secs - a[1].secs)
+    .map(([name, a]) =>
+      `${name} ${a.secs >= 60 ? formatDuration(a.secs) : a.secs > 0 ? "<1m" : `${a.count} ${a.kind}${a.count > 1 ? "s" : ""}`}`
+    );
+  return `also ${parts.slice(0, 4).join(", ")}${parts.length > 4 ? ` and ${parts.length - 4} more` : ""}`;
+}
+
+function runDuration(run: Run): string {
+  if (run.secs >= 60) return formatDuration(run.secs);
+  if (run.secs > 0) return "<1m";
+  return run.count > 1 ? `${run.count} ${run.kind}s` : run.kind.replace("_", " ");
+}
+
+export async function openActivityDrawer(
+  activityId: number,
+  onChanged: () => void,
+  range: DrawerRange
+): Promise<void> {
+  const { drawer, close } = openShell();
   let detail: ActivityDetail;
   try {
     detail = await fetchActivityDetail(activityId);
-  } catch (err) {
-    backdrop.innerHTML = `<div class="drawer"><p>Failed to load activity.</p></div>`;
+  } catch {
+    drawer.innerHTML = `<p>Failed to load activity.</p>`;
     return;
   }
 
-  const drawer = backdrop.querySelector(".drawer") as HTMLElement;
-  const uniqueIdentifiers = Array.from(new Set(detail.events.map((e) => e.identifier)));
+  const startMs = Date.parse(detail.start);
+  const endMs = Date.parse(detail.end);
+  const events = detail.events.filter((ev) => !isBodyReading(ev));
+
+  const mix = new Map<string, { id: number | null; name: string; category: string; secs: number }>();
+  for (const ev of events) {
+    const secs = overlapSecs(ev, startMs, endMs);
+    if (secs <= 0) continue;
+    const key = String(ev.subject_id ?? ev.subject);
+    const entry = mix.get(key) ?? { id: ev.subject_id, name: ev.subject, category: ev.category, secs: 0 };
+    entry.secs += secs;
+    mix.set(key, entry);
+  }
+  const mixRows = [...mix.values()].sort((a, b) => b.secs - a.secs);
+  const maxSecs = mixRows[0]?.secs ?? 1;
+  const runs = toRuns(events, startMs, endMs);
 
   drawer.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center">
-      <div>
-        <div style="font-size:16px;font-weight:600">${escapeHtml(detail.main_subject)}</div>
-        <div class="card-sub">${detail.start_local.slice(0, 16).replace("T", " ")} – ${detail.end_local.slice(11, 16)} · ${formatDuration(detail.focused_secs)}</div>
-      </div>
-      <button class="btn" id="drawer-close">Close</button>
+    ${header(
+      escapeHtml(detail.title),
+      `${detail.logical_day} · ${clock(detail.start_local)}–${clock(detail.end_local)} · ${formatDuration(detail.focused_secs)} · title by ${
+        detail.title_source === "user" ? "you" : detail.title_source === "llm" ? "the model" : "placeholder"
+      }`,
+      `<button class="btn" data-rename>Rename</button>`
+    )}
+    <div class="drawer-row" data-rename-row hidden>
+      <input type="text" data-title-input value="${escapeHtml(detail.title)}" style="flex:1">
+      <button class="btn" data-title-save>Save</button>
     </div>
 
-    <div>
-      <div class="kpi-label">Title (${detail.title_source})</div>
-      <div class="drawer-row">
-        <input type="text" id="activity-title-input" value="${escapeHtml(detail.title)}" style="flex:1">
-        <button class="btn" id="activity-title-save">Save</button>
-      </div>
-    </div>
-
-    ${
-      detail.main_subject_id != null
-        ? `<div>
-            <div class="kpi-label">Main Subject</div>
-            <div class="drawer-row" style="flex-wrap:wrap">
-              <input type="text" id="ent-name-input" value="${escapeHtml(detail.main_subject)}" style="flex:1;min-width:140px">
-              <select id="ent-type-select">
-                ${SUBJECT_TYPES.map((t) => `<option value="${t}" ${t === detail.main_subject_type ? "selected" : ""}>${t}</option>`).join("")}
-              </select>
-              <select id="ent-cat-select">
-                ${CATEGORIES.map((c) => `<option value="${c}" ${c === detail.category ? "selected" : ""}>${c}</option>`).join("")}
-              </select>
-              <button class="btn" id="ent-save">Update Subject</button>
-            </div>
-          </div>`
-        : ""
-    }
-
-    <div>
-      <div class="kpi-label">Identifiers in Activity</div>
-      <div style="display:flex;flex-direction:column;gap:8px">
-        ${uniqueIdentifiers
+    <section>
+      <div class="kpi-label">In this activity</div>
+      <div class="mix-list">
+        ${mixRows
           .map(
-            (ident, i) => `
-          <div class="drawer-row" style="flex-wrap:wrap">
-            <code style="font-size:12px;min-width:120px">${escapeHtml(ident)}</code>
-            <input type="text" id="alias-name-${i}" placeholder="Subject name" style="flex:1;min-width:110px">
-            <select id="alias-cat-${i}">
-              ${CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join("")}
-            </select>
-            <button class="btn alias-save" data-idx="${i}" data-ident="${escapeHtml(ident)}">Assign</button>
+            (m) => `
+          <button class="mix-row" ${m.id != null ? `data-subject="${m.id}"` : "disabled"}>
+            <span class="mix-name">${dot(m.category)}${escapeHtml(m.name)}</span>
+            <span class="mix-bar"><span style="width:${Math.max(2, (m.secs / maxSecs) * 100)}%;background:${
+              CATEGORY_COLORS[m.category] ?? CATEGORY_COLORS.other
+            }"></span></span>
+            <span class="num">${m.secs >= 60 ? formatDuration(m.secs) : "<1m"}</span>
+          </button>`
+          )
+          .join("")}
+      </div>
+      <div class="card-sub">Click a subject to see what it's made of or move part of it elsewhere.</div>
+    </section>
+
+    <section>
+      <div class="kpi-label">What happened</div>
+      <div class="run-list">
+        ${runs
+          .map(
+            (r) => `
+          <div class="run">
+            <span class="run-time">${clock(r.start)}${r.secs >= 60 ? `–${clock(r.end)}` : ""}</span>
+            <span class="run-main">
+              <span>${escapeHtml(r.subject)}</span>
+              ${r.detail ? `<span class="run-detail">${escapeHtml(r.detail.slice(0, 140))}</span>` : ""}
+              ${r.asides.size ? `<span class="run-detail">${escapeHtml(asideText(r))}</span>` : ""}
+            </span>
+            <span class="num muted">${runDuration(r)}</span>
           </div>`
           )
           .join("")}
       </div>
-    </div>
-
-    <div>
-      <div class="kpi-label">Source Events (${detail.events.length})</div>
-      <div class="event-list">
-        ${detail.events
-          .slice(0, 60)
-          .map((ev) => {
-            let extra = "";
-            try {
-              const meta = JSON.parse(ev.metadata || "{}");
-              extra = meta.title || meta.message || meta.summary || meta.stage || "";
-            } catch {
-              extra = "";
-            }
-            return `
-            <div class="event-item">
-              <div style="display:flex;justify-content:space-between">
-                <strong>${escapeHtml(ev.subject)}</strong>
-                <span style="color:#8b92a1">${ev.start_local.slice(11, 16)} · ${ev.source} · ${formatDuration(ev.duration_secs)}</span>
-              </div>
-              ${extra ? `<div style="color:#9ca3af;margin-top:3px">${escapeHtml(String(extra).slice(0, 140))}</div>` : ""}
-            </div>`;
-          })
-          .join("")}
-      </div>
-    </div>
+    </section>
   `;
 
-  drawer.querySelector("#drawer-close")?.addEventListener("click", () => backdrop.remove());
-
-  drawer.querySelector("#activity-title-save")?.addEventListener("click", async () => {
-    const input = drawer.querySelector("#activity-title-input") as HTMLInputElement;
-    if (!input.value.trim()) return;
-    await updateActivityTitle(detail.id, input.value.trim());
-    onChanged();
-    backdrop.remove();
+  drawer.querySelector("[data-close]")?.addEventListener("click", close);
+  drawer.querySelector("[data-rename]")?.addEventListener("click", () => {
+    const row = drawer.querySelector("[data-rename-row]") as HTMLElement;
+    row.hidden = !row.hidden;
+    if (!row.hidden) (row.querySelector("input") as HTMLInputElement).focus();
   });
-
-  drawer.querySelector("#ent-save")?.addEventListener("click", async () => {
-    if (detail.main_subject_id == null) return;
-    const name = (drawer.querySelector("#ent-name-input") as HTMLInputElement).value.trim();
-    const type = (drawer.querySelector("#ent-type-select") as HTMLSelectElement).value;
-    const category = (drawer.querySelector("#ent-cat-select") as HTMLSelectElement).value;
-    await updateSubject(detail.main_subject_id, { name, type, category });
+  const saveTitle = async () => {
+    const value = (drawer.querySelector("[data-title-input]") as HTMLInputElement).value.trim();
+    if (!value) return;
+    await updateActivityTitle(detail.id, value);
     onChanged();
-    backdrop.remove();
+    void openActivityDrawer(activityId, onChanged, range);
+  };
+  drawer.querySelector("[data-title-save]")?.addEventListener("click", saveTitle);
+  drawer.querySelector("[data-title-input]")?.addEventListener("keydown", (ev) => {
+    if ((ev as KeyboardEvent).key === "Enter") void saveTitle();
   });
+  drawer.querySelectorAll<HTMLElement>("[data-subject]").forEach((btn) =>
+    btn.addEventListener("click", () => void openSubjectDrawer(Number(btn.dataset.subject), range, onChanged))
+  );
+}
 
-  drawer.querySelectorAll(".alias-save").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const idx = btn.getAttribute("data-idx");
-      const ident = btn.getAttribute("data-ident") || "";
-      const name = (drawer.querySelector(`#alias-name-${idx}`) as HTMLInputElement).value.trim();
-      const cat = (drawer.querySelector(`#alias-cat-${idx}`) as HTMLSelectElement).value;
-      if (!name) return;
-      await reassignAlias(ident, { name, category: cat, type: "app" });
-      onChanged();
-      backdrop.remove();
+function moveOptions(subjects: SubjectSummary[], exclude: number): string {
+  return (
+    `<option value="" selected>Move to…</option>` +
+    subjects
+      .filter((s) => s.id !== exclude && s.alias_count > 0)
+      .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+      .join("")
+  );
+}
+
+export async function openSubjectDrawer(subjectId: number, range: DrawerRange, onChanged: () => void): Promise<void> {
+  const { drawer, close } = openShell();
+  let detail: SubjectDetail;
+  let subjects: SubjectSummary[];
+  try {
+    [detail, subjects] = await Promise.all([fetchSubjectDetail(subjectId, range.start, range.end), fetchSubjects()]);
+  } catch {
+    drawer.innerHTML = `<p>Failed to load subject.</p>`;
+    return;
+  }
+
+  const rangeSecs = detail.identifiers.reduce((sum, i) => sum + i.range_secs, 0);
+  const rangeText = range.start === range.end ? range.start : `${range.start} to ${range.end}`;
+  const reload = () => {
+    onChanged();
+    void openSubjectDrawer(subjectId, range, onChanged);
+  };
+
+  drawer.innerHTML = `
+    ${header(
+      `${dot(detail.category)}${escapeHtml(detail.name)}`,
+      `${detail.category} · ${detail.type} · ${formatDuration(rangeSecs)} from ${rangeText}`,
+      `<button class="btn" data-edit>Edit</button>`
+    )}
+    <div class="drawer-row" data-edit-row hidden style="flex-wrap:wrap">
+      <input type="text" data-name value="${escapeHtml(detail.name)}" style="flex:1;min-width:140px">
+      <select data-type>${SUBJECT_TYPES.map((t) => `<option ${t === detail.type ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <select data-category>${CATEGORIES.map((c) => `<option ${c === detail.category ? "selected" : ""}>${c}</option>`).join("")}</select>
+      <button class="btn" data-save>Save</button>
+    </div>
+
+    <section>
+      <div class="kpi-label">What it's made of</div>
+      <div class="card-sub" style="margin-bottom:8px">What the sources recorded, with the window titles seen most. Move one if it doesn't belong.</div>
+      <div class="ident-list">
+        ${detail.identifiers
+          .map(
+            (ident, i) => `
+          <div class="ident">
+            <div class="ident-main">
+              <code class="clip" title="${escapeHtml(ident.identifier)}">${escapeHtml(ident.identifier)}</code>
+              ${ident.titles.map((t) => `<span class="run-detail clip" title="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join("")}
+            </div>
+            <span class="num muted">${
+              ident.range_secs >= 60 ? formatDuration(ident.range_secs) : ident.range_secs > 0 ? "<1m" : "not in range"
+            }</span>
+            <select class="ident-move" data-ident="${i}">${moveOptions(subjects, detail.id)}</select>
+          </div>`
+          )
+          .join("")}
+      </div>
+    </section>
+
+    <section>
+      <div class="kpi-label">Activities from ${rangeText} (${detail.activities.length})</div>
+      <div class="run-list">
+        ${
+          detail.activities.length
+            ? detail.activities
+                .map(
+                  (a) => `
+          <button class="run run-link" data-activity="${a.id}">
+            <span class="run-time">${a.logical_day.slice(5)} ${clock(a.start_local)}</span>
+            <span class="run-main"><span>${escapeHtml(a.title)}</span>${
+                    a.role === "side" ? `<span class="run-detail">alongside something else</span>` : ""
+                  }</span>
+            <span class="num muted">${formatDuration(a.focused_secs)}</span>
+          </button>`
+                )
+                .join("")
+            : `<div class="empty-msg">None in this range.</div>`
+        }
+      </div>
+    </section>
+  `;
+
+  drawer.querySelector("[data-close]")?.addEventListener("click", close);
+  drawer.querySelector("[data-edit]")?.addEventListener("click", () => {
+    const row = drawer.querySelector("[data-edit-row]") as HTMLElement;
+    row.hidden = !row.hidden;
+  });
+  drawer.querySelector("[data-save]")?.addEventListener("click", async () => {
+    const name = (drawer.querySelector("[data-name]") as HTMLInputElement).value.trim();
+    if (!name) return;
+    await updateSubject(detail.id, {
+      name,
+      type: (drawer.querySelector("[data-type]") as HTMLSelectElement).value,
+      category: (drawer.querySelector("[data-category]") as HTMLSelectElement).value,
     });
+    reload();
   });
+  drawer.querySelectorAll<HTMLSelectElement>("[data-ident]").forEach((select) =>
+    select.addEventListener("change", async () => {
+      const ident = detail.identifiers[Number(select.dataset.ident)];
+      const target = select.selectedOptions[0]?.textContent ?? "";
+      if (!select.value || !confirm(`Move ${ident.identifier} to ${target}? Past activities are rebuilt.`)) {
+        select.value = "";
+        return;
+      }
+      select.disabled = true;
+      await reassignAlias(ident.identifier, { subject_id: Number(select.value) });
+      reload();
+    })
+  );
+  drawer.querySelectorAll<HTMLElement>("[data-activity]").forEach((btn) =>
+    btn.addEventListener("click", () => void openActivityDrawer(Number(btn.dataset.activity), onChanged, range))
+  );
 }

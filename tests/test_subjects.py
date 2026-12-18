@@ -75,3 +75,56 @@ def test_browser_windows_without_a_site_resolve_to_the_browser(db_conn):
     resolve_unseen_identifiers(db_conn)
     row = db_conn.execute("SELECT subject, category FROM v_events").fetchone()
     assert (row["subject"], row["category"]) == ("Zen Browser", "browsing")
+
+
+def _window(start, minutes, identifier, title):
+    from datetime import timedelta
+
+    return {
+        "start": start,
+        "end": start + timedelta(minutes=minutes),
+        "kind": "window",
+        "identifier": identifier,
+        "metadata": {"title": title},
+    }
+
+
+def test_moving_an_identifier_rebuilds_past_activities_and_shows_in_subject_detail(db_conn, test_config):
+    from datetime import timedelta
+
+    from blackbox.activities import rebuild_day_activities
+    from blackbox.subjects import ensure_subject, subject_detail, upsert_alias
+
+    tz = test_config.tz
+    s = datetime(2026, 7, 1, 15, 0, tzinfo=UTC)
+    e = s + timedelta(hours=2)
+    replace_window(
+        db_conn,
+        "activitywatch",
+        s,
+        e,
+        [_window(s, 90, "mahjong-site", "Play Mahjong Online Free - American & Chinese Games")],
+        [(s, e)],
+        tz,
+        4,
+    )
+    wrong = ensure_subject(db_conn, "American & Chinese Games", "game", "gaming")
+    right = ensure_subject(db_conn, "Mahjong", "game", "gaming")
+    upsert_alias(db_conn, "mahjong-site", wrong, proposed_by="llm", confidence=0.6)
+    db_conn.execute("DELETE FROM stale_days")
+    db_conn.commit()
+    rebuild_day_activities(db_conn, "2026-07-01", tz, 4)
+    assert db_conn.execute("SELECT main_subject_id FROM v_activities").fetchone()[0] == wrong
+
+    detail = subject_detail(db_conn, wrong, "2026-07-01", "2026-07-01")
+    assert [i["identifier"] for i in detail["identifiers"]] == ["mahjong-site"]
+    assert detail["identifiers"][0]["range_secs"] == 5400
+    assert detail["identifiers"][0]["titles"] == ["Play Mahjong Online Free - American & Chinese Games"]
+    assert [a["role"] for a in detail["activities"]] == ["main"]
+
+    reassign_alias(db_conn, "mahjong-site", subject_id=right)
+    stale = [r[0] for r in db_conn.execute("SELECT logical_day FROM stale_days")]
+    assert stale == ["2026-07-01"]
+    rebuild_day_activities(db_conn, "2026-07-01", tz, 4)
+    assert db_conn.execute("SELECT main_subject_id FROM v_activities").fetchone()[0] == right
+    assert subject_detail(db_conn, wrong, "2026-07-01", "2026-07-01")["activities"] == []

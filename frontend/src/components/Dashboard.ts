@@ -2,7 +2,7 @@ import { fetchDashboard } from "../api";
 import { addDays, CATEGORY_COLORS, formatDuration, formatOffsetTick } from "../format";
 import type { DashboardResponse, HealthInfo } from "../types";
 import { renderCategoryChart, renderSubjectChart } from "./BreakdownCharts";
-import { openActivityDrawer } from "./ActivityDrawer";
+import { openActivityDrawer, openSubjectDrawer } from "./ActivityDrawer";
 import { renderSleepPanel } from "./SleepPanel";
 import { renderTimelinePlot } from "./TimelinePlot";
 
@@ -113,6 +113,7 @@ export class DashboardView {
         <div class="card">
           <div class="card-header">
             <div class="card-title">Totals by Subject</div>
+            <div class="card-sub">Click a bar to see what's in it</div>
           </div>
           <div id="subject-chart" class="plot-wrap"></div>
         </div>
@@ -236,7 +237,7 @@ export class DashboardView {
           this.renderCharts();
         },
         onSelectActivity: (id) => {
-          void openActivityDrawer(document.body, id, () => void this.load());
+          void openActivityDrawer(id, () => void this.load(), { start: this.startDay, end: this.endDay });
         },
         tooltipEl: this.tooltipEl,
       });
@@ -274,7 +275,9 @@ export class DashboardView {
 
     const subjectEl = this.root.querySelector("#subject-chart") as HTMLElement | null;
     if (subjectEl) {
-      renderSubjectChart(subjectEl, this.lastData.subject_totals);
+      renderSubjectChart(subjectEl, this.lastData.subject_totals, (id) =>
+        void openSubjectDrawer(id, { start: this.startDay, end: this.endDay }, () => void this.load())
+      );
     }
 
     const sleepEl = this.root.querySelector("#sleep-panel") as HTMLElement | null;

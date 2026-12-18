@@ -19,7 +19,7 @@ from .config import AppConfig, load_config
 from .db import connect_ro, connect_rw, init_db
 from .llm import OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
-from .subjects import list_subjects, reassign_alias, update_subject
+from .subjects import list_subjects, reassign_alias, subject_detail, update_subject
 from .tz import UTC, logical_day_for_dt
 
 log = logging.getLogger(__name__)
@@ -283,6 +283,17 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
         finally:
             conn.close()
 
+    @app.get("/api/subjects/{subject_id}")
+    def get_subject(subject_id: int, start: str = Query(), end: str = Query()):
+        conn = connect_ro(config.db_path)
+        try:
+            detail = subject_detail(conn, subject_id, _valid_date(start), _valid_date(end))
+        finally:
+            conn.close()
+        if not detail:
+            raise HTTPException(status_code=404, detail="Subject not found")
+        return detail
+
     @app.put("/api/subjects/{subject_id}")
     def put_subject(subject_id: int, body: SubjectUpdate):
         conn = connect_rw(config.db_path)
@@ -295,7 +306,7 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
         return updated
 
     @app.put("/api/aliases/{identifier:path}")
-    def put_alias(identifier: str, body: AliasUpdate):
+    async def put_alias(identifier: str, body: AliasUpdate):
         conn = connect_rw(config.db_path)
         try:
             result = reassign_alias(
@@ -306,11 +317,12 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
                 etype=body.type,
                 category=body.category,
             )
-            return result
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         finally:
             conn.close()
+        await asyncio.to_thread(pipe.rebuild_stale_activities)
+        return result
 
     @app.post("/api/ingest")
     async def trigger_ingest(body: IngestRequest):

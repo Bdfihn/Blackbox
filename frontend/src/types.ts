@@ -170,3 +170,39 @@ export interface AskStreamEvent {
   };
   error?: string;
 }
+
+export interface SubjectSummary {
+  id: number;
+  name: string;
+  type: string;
+  category: string;
+  alias_count: number;
+}
+
+export interface SubjectIdentifier {
+  identifier: string;
+  proposed_by: string | null;
+  range_secs: number;
+  total_secs: number;
+  titles: string[];
+}
+
+export interface SubjectActivity {
+  id: number;
+  logical_day: string;
+  start_local: string;
+  end_local: string;
+  title: string;
+  title_source: string;
+  focused_secs: number;
+  role: "main" | "side";
+}
+
+export interface SubjectDetail {
+  id: number;
+  name: string;
+  type: string;
+  category: string;
+  identifiers: SubjectIdentifier[];
+  activities: SubjectActivity[];
+}

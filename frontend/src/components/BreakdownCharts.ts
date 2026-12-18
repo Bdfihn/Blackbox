@@ -103,7 +103,11 @@ export function renderCategoryChart(
   container.appendChild(plot);
 }
 
-export function renderSubjectChart(container: HTMLElement, totals: SubjectTotal[]): void {
+export function renderSubjectChart(
+  container: HTMLElement,
+  totals: SubjectTotal[],
+  onSelectSubject: (id: number) => void
+): void {
   container.innerHTML = "";
   const top = totals.slice(0, 12);
   if (!top.length) {
@@ -118,5 +122,18 @@ export function renderSubjectChart(container: HTMLElement, totals: SubjectTotal[
     label: formatDuration(t.total_secs),
   }));
 
-  container.appendChild(hoursBarChart(container, data, 26));
+  const plot = hoursBarChart(container, data, 26);
+  plot.querySelectorAll('g[aria-label="bar"] rect').forEach((rect, idx) => {
+    const id = top[idx]?.subject_id;
+    if (id == null) return;
+    (rect as SVGRectElement).style.cursor = "pointer";
+    rect.addEventListener("click", () => onSelectSubject(id));
+  });
+  plot.querySelectorAll('g[aria-label="y-axis tick label"] text').forEach((label, idx) => {
+    const id = top[idx]?.subject_id;
+    if (id == null) return;
+    (label as SVGTextElement).style.cursor = "pointer";
+    label.addEventListener("click", () => onSelectSubject(id));
+  });
+  container.appendChild(plot);
 }

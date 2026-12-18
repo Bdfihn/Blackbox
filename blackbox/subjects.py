@@ -246,5 +246,54 @@ def reassign_alias(
                 (category or "other").strip(),
             )
         upsert_alias(conn, identifier, target_id, proposed_by="user", confidence=1.0)
+        conn.execute(
+            "INSERT OR IGNORE INTO stale_days (logical_day) SELECT DISTINCT logical_day FROM v_events WHERE identifier = ?",
+            (identifier,),
+        )
     ent = conn.execute("SELECT * FROM subjects WHERE id = ?", (target_id,)).fetchone()
     return {"identifier": identifier, "subject": dict(ent)}
+
+
+def subject_detail(conn: sqlite3.Connection, subject_id: int, start_day: str, end_day: str) -> dict | None:
+    row = conn.execute("SELECT * FROM subjects WHERE id = ?", (subject_id,)).fetchone()
+    if not row:
+        return None
+    identifiers = []
+    for r in conn.execute(
+        """
+        SELECT e.identifier, MAX(a.proposed_by) AS proposed_by,
+               COALESCE(SUM(CASE WHEN e.logical_day BETWEEN ? AND ? THEN e.duration_secs END), 0) AS range_secs,
+               SUM(e.duration_secs) AS total_secs
+        FROM v_events e LEFT JOIN aliases a ON a.identifier = e.identifier
+        WHERE e.subject_id = ?
+        GROUP BY e.identifier
+        ORDER BY range_secs DESC, total_secs DESC
+        """,
+        (start_day, end_day, subject_id),
+    ):
+        titles = conn.execute(
+            """
+            SELECT json_extract(metadata, '$.title') AS title FROM v_events
+            WHERE identifier = ? AND json_extract(metadata, '$.title') IS NOT NULL
+              AND json_extract(metadata, '$.title') != identifier
+            GROUP BY title ORDER BY SUM(duration_secs) DESC LIMIT 1
+            """,
+            (r["identifier"],),
+        ).fetchall()
+        identifiers.append({**dict(r), "titles": [t["title"] for t in titles]})
+    activities = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT id, logical_day, start_local, end_local, title, title_source, focused_secs,
+                   CASE WHEN main_subject_id = ? THEN 'main' ELSE 'side' END AS role
+            FROM v_activities
+            WHERE logical_day BETWEEN ? AND ?
+              AND (main_subject_id = ? OR EXISTS (
+                SELECT 1 FROM json_each(side_subjects) WHERE json_extract(value, '$.subject_id') = ?))
+            ORDER BY start DESC
+            """,
+            (subject_id, start_day, end_day, subject_id, subject_id),
+        )
+    ]
+    return {**dict(row), "identifiers": identifiers, "activities": activities}
