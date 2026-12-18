@@ -113,6 +113,7 @@ export interface EventRow {
   subject: string;
   category: string;
   metadata: string;
+  counted_secs: number;
 }
 
 export interface ActivityDetail extends ActivityRow {

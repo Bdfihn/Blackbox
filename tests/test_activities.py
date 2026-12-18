@@ -182,3 +182,62 @@ def test_title_accepts_plain_text_when_the_model_ignores_json(test_config):
     ]:
         gateway._client = _Client(content)
         assert gateway.title_activity({"main_subject": "League of Legends"}) == expected
+
+
+def test_your_time_is_the_window_in_front_and_agent_sessions_only_explain_it(db_conn, test_config):
+    import json
+    from blackbox.activities import get_activity_detail, title_pending_activities
+
+    tz = test_config.tz
+    with db_conn:
+        term = ensure_subject(db_conn, "Windows Terminal", "app", "coding")
+        game = ensure_subject(db_conn, "Detroit: Become Human", "game", "gaming")
+        blackbox = ensure_subject(db_conn, "Blackbox", "project", "coding")
+        other = ensure_subject(db_conn, "Other Repo", "project", "coding")
+        upsert_alias(db_conn, "WindowsTerminal.exe", term, "rule")
+        upsert_alias(db_conn, "Detroit.exe", game, "rule")
+        upsert_alias(db_conn, "Blackbox", blackbox, "rule")
+        upsert_alias(db_conn, "OtherRepo", other, "rule")
+
+    t0 = datetime(2026, 7, 3, 15, 0, tzinfo=UTC)
+    m = lambda n: t0 + timedelta(minutes=n)
+    window = lambda a, b, ident, title: {"start": m(a), "end": m(b), "kind": "window", "identifier": ident, "metadata": {"title": title}}
+    replace_window(db_conn, "activitywatch", m(0), m(80), [
+        window(0, 10, "WindowsTerminal.exe", "claude"),
+        window(10, 50, "Detroit.exe", "Detroit"),
+        window(50, 55, "WindowsTerminal.exe", "claude"),
+    ], [(m(0), m(80))], tz, 4)
+    session = lambda a, b, ident: {"start": m(a), "end": m(b), "kind": "ai_session", "identifier": ident, "metadata": {"summary": f"refactored {ident}"}}
+    replace_window(db_conn, "claude_code", m(0), m(120), [
+        session(0, 60, "Blackbox"),
+        session(40, 70, "OtherRepo"),
+        session(90, 100, "Blackbox"),
+    ], [(m(0), m(120))], tz, 4)
+
+    subjects = [r["subject"] for r in db_conn.execute("SELECT subject FROM v_events WHERE kind = 'window' ORDER BY start")]
+    assert subjects == ["Blackbox", "Detroit: Become Human", "Windows Terminal"]
+
+    rebuild_day_activities(db_conn, "2026-07-03", tz, 4)
+    acts = db_conn.execute("SELECT * FROM v_activities WHERE logical_day = '2026-07-03' ORDER BY start").fetchall()
+    for act in acts:
+        side = sum(s["duration_secs"] for s in json.loads(act["side_subjects"]))
+        assert side <= act["focused_secs"]
+    assert sum(a["focused_secs"] for a in acts) == (55 + 10) * 60
+
+    for act in acts:
+        detail = get_activity_detail(db_conn, act["id"])
+        counted = sum(ev["counted_secs"] for ev in detail["events"])
+        assert abs(counted - act["focused_secs"]) < 1
+
+    contexts = []
+
+    class _TitleLLM:
+        def title_activity(self, context):
+            contexts.append(context)
+            return "titled"
+
+    title_pending_activities(db_conn, _TitleLLM())
+    for ctx in contexts:
+        if ctx["ai_summaries"]:
+            assert ctx["main_subject"] == "Blackbox"
+    assert not any(c["ai_summaries"] for c in contexts if c["main_subject"] == "Detroit: Become Human")

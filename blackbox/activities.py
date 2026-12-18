@@ -33,11 +33,14 @@ def _subtract_intervals(
     return pieces
 
 
-def _overlaps_any(start: datetime, end: datetime, intervals: list[tuple[datetime, datetime]]) -> bool:
-    for s, e in intervals:
-        if s < end and e > start:
-            return True
-    return False
+def _tracked_intervals(conn: sqlite3.Connection, start_utc: datetime, end_utc: datetime) -> list[tuple[datetime, datetime]]:
+    return [
+        (parse_utc(r["start"]), parse_utc(r["end"]))
+        for r in conn.execute(
+            "SELECT start, end FROM coverage WHERE source = 'activitywatch' AND start < ? AND end > ?",
+            (format_utc(end_utc), format_utc(start_utc)),
+        )
+    ]
 
 
 def _load_events(conn: sqlite3.Connection, start_utc: datetime, end_utc: datetime) -> list[dict]:
@@ -310,6 +313,7 @@ def _build_screen_activities(
     events: list[dict],
     blocked: list[tuple[datetime, datetime]],
     day_str: str,
+    tracked: list[tuple[datetime, datetime]] | None = None,
 ) -> list[dict]:
     aw_items: list[dict] = []
     aw_intervals: list[tuple[datetime, datetime]] = []
@@ -325,9 +329,8 @@ def _build_screen_activities(
     for ev in events:
         if ev["kind"] != "ai_session":
             continue
-        for ps, pe in _subtract_intervals(ev["start_dt"], ev["end_dt"], blocked):
-            if not _overlaps_any(ps, pe, aw_intervals):
-                ai_items.append({**ev, "start_dt": ps, "end_dt": pe})
+        for ps, pe in _subtract_intervals(ev["start_dt"], ev["end_dt"], blocked + aw_intervals + (tracked or [])):
+            ai_items.append({**ev, "start_dt": ps, "end_dt": pe})
 
     timeline_items = sorted(aw_items + ai_items, key=lambda x: x["start_dt"])
     if not timeline_items:
@@ -380,7 +383,7 @@ def rebuild_day_activities(
     blocked = sorted(
         [(s["start_dt"], s["end_dt"]) for s in sleep_acts + workout_acts]
     )
-    activity_acts = _build_screen_activities(events, blocked, day_str)
+    activity_acts = _build_screen_activities(events, blocked, day_str, _tracked_intervals(conn, day_start, day_end))
 
     all_acts = sorted(sleep_acts + workout_acts + activity_acts, key=lambda s: s["start_dt"])
 
@@ -484,7 +487,7 @@ def title_pending_activities(conn: sqlite3.Connection, llm, day_str: str | None 
 
     rows = conn.execute(
         f"""
-        SELECT id, start, end, logical_day, main_subject, category, side_subjects, focused_secs
+        SELECT id, start, end, logical_day, main_subject_id, main_subject, category, side_subjects, focused_secs
         FROM v_activities
         {where}
         ORDER BY start DESC
@@ -497,7 +500,7 @@ def title_pending_activities(conn: sqlite3.Connection, llm, day_str: str | None 
     for act in rows:
         ev_rows = conn.execute(
             """
-            SELECT source, kind, subject, duration_secs, metadata
+            SELECT source, kind, subject_id, subject, duration_secs, metadata
             FROM v_events
             WHERE start < ? AND end >= ?
             ORDER BY duration_secs DESC, start ASC
@@ -520,7 +523,7 @@ def title_pending_activities(conn: sqlite3.Connection, llm, day_str: str | None 
                     titles.append(t[:120])
             elif ev["kind"] == "commit" and meta.get("message"):
                 commits.append(f"{ev['subject']}: {meta['message'][:100]}")
-            elif ev["kind"] == "ai_session" and meta.get("summary"):
+            elif ev["kind"] == "ai_session" and meta.get("summary") and ev["subject_id"] == act["main_subject_id"]:
                 ai_summaries.append(meta["summary"][:200])
 
         if not titles and not commits and not ai_summaries:
@@ -578,5 +581,23 @@ def get_activity_detail(conn: sqlite3.Connection, activity_id: int) -> dict | No
         """,
         (act["end"], act["start"]),
     ).fetchall()
-    act["events"] = [dict(r) for r in ev_rows]
+    act_start, act_end = parse_utc(act["start"]), parse_utc(act["end"])
+    events = []
+    for r in ev_rows:
+        ev = dict(r)
+        ev["_s"] = max(parse_utc(ev["start"]), act_start)
+        ev["_e"] = min(parse_utc(ev["end"]), act_end)
+        events.append(ev)
+    windows = [(ev["_s"], ev["_e"]) for ev in events if ev["kind"] == "window" and ev["_e"] > ev["_s"]]
+    tracked = _tracked_intervals(conn, act_start, act_end)
+    for ev in events:
+        s, e = ev.pop("_s"), ev.pop("_e")
+        if e <= s:
+            counted = 0.0
+        elif ev["kind"] == "ai_session":
+            counted = sum((pe - ps).total_seconds() for ps, pe in _subtract_intervals(s, e, windows + tracked))
+        else:
+            counted = (e - s).total_seconds()
+        ev["counted_secs"] = round(counted, 1)
+    act["events"] = events
     return act

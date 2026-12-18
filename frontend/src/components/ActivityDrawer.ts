@@ -126,6 +126,7 @@ const RUN_GAP_MS = 60_000;
 const BLIP_SECS = 300;
 const SOCIAL_KINDS = new Set(["message", "email", "call"]);
 const REJOIN_GAP_MS = 300_000;
+const AGENT_NAMES: Record<string, string> = { claude_code: "Claude Code", agy: "Antigravity" };
 
 function absorb(into: Run, run: Run): void {
   into.secs += run.secs;
@@ -165,10 +166,10 @@ function foldBlips(runs: Run[]): Run[] {
   return out;
 }
 
-function toRuns(events: EventRow[], startMs: number, endMs: number): Run[] {
+function toRuns(events: EventRow[]): Run[] {
   const runs: Run[] = [];
   for (const ev of events) {
-    const secs = overlapSecs(ev, startMs, endMs);
+    const secs = ev.counted_secs;
     const evEnd = Date.parse(ev.end);
     const detail = eventDetail(ev);
     const last = runs[runs.length - 1];
@@ -228,18 +229,70 @@ export async function openActivityDrawer(
   const endMs = Date.parse(detail.end);
   const events = detail.events.filter((ev) => !isBodyReading(ev));
 
-  const mix = new Map<string, { id: number | null; name: string; category: string; secs: number }>();
-  for (const ev of events) {
-    const secs = overlapSecs(ev, startMs, endMs);
-    if (secs <= 0) continue;
-    const key = String(ev.subject_id ?? ev.subject);
-    const entry = mix.get(key) ?? { id: ev.subject_id, name: ev.subject, category: ev.category, secs: 0 };
-    entry.secs += secs;
-    mix.set(key, entry);
-  }
-  const mixRows = [...mix.values()].sort((a, b) => b.secs - a.secs);
+  const side = JSON.parse(detail.side_subjects || "[]") as {
+    subject_id: number | null;
+    name: string;
+    category: string;
+    duration_secs: number;
+  }[];
+  const mixRows = [
+    {
+      id: detail.main_subject_id,
+      name: detail.main_subject,
+      category: detail.category,
+      secs: detail.focused_secs - side.reduce((total, s) => total + s.duration_secs, 0),
+    },
+    ...side.map((s) => ({ id: s.subject_id, name: s.name, category: s.category, secs: s.duration_secs })),
+  ].sort((a, b) => b.secs - a.secs);
   const maxSecs = mixRows[0]?.secs ?? 1;
-  const runs = toRuns(events, startMs, endMs);
+  const runs = toRuns(events.filter((ev) => ev.counted_secs > 0 || ev.duration_secs === 0));
+  const sessions = new Map<string, { source: string; subject: string; start: string; end: string; detail: string; secs: number }>();
+  for (const ev of events) {
+    const secs = overlapSecs(ev, startMs, endMs) - ev.counted_secs;
+    if (ev.kind !== "ai_session" || secs <= 0) continue;
+    let key = String(ev.id);
+    try {
+      key = String(JSON.parse(ev.metadata || "{}").session_uuid ?? key);
+    } catch {}
+    const prev = sessions.get(key);
+    const longest = !prev || secs > prev.secs;
+    sessions.set(key, {
+      source: ev.source,
+      subject: ev.subject,
+      start: prev && prev.start < ev.start_local ? prev.start : ev.start_local,
+      end: prev && prev.end > ev.end_local ? prev.end : ev.end_local,
+      detail: longest ? eventDetail(ev) : prev?.detail ?? "",
+      secs: longest ? secs : prev?.secs ?? secs,
+    });
+  }
+  const alongside = [...sessions.values()];
+  const timeline = [
+    ...runs.map((r) => ({
+      at: r.start,
+      html: `
+          <div class="run">
+            <span class="run-time">${clock(r.start)}${r.secs >= 60 ? `–${clock(r.end)}` : ""}</span>
+            <span class="run-main">
+              <span>${escapeHtml(r.subject)}</span>
+              ${r.detail ? `<span class="run-detail">${escapeHtml(r.detail.slice(0, 140))}</span>` : ""}
+              ${r.asides.size ? `<span class="run-detail">${escapeHtml(asideText(r))}</span>` : ""}
+            </span>
+            <span class="num muted">${runDuration(r)}</span>
+          </div>`,
+    })),
+    ...alongside.map((s) => ({
+      at: s.start,
+      html: `
+          <div class="run run-alongside">
+            <span class="run-time">${clock(s.start)}–${clock(s.end)}</span>
+            <span class="run-main">
+              <span>${escapeHtml(AGENT_NAMES[s.source] ?? s.source)} on ${escapeHtml(s.subject)}</span>
+              ${s.detail ? `<span class="run-detail">${escapeHtml(s.detail.slice(0, 140))}</span>` : ""}
+            </span>
+            <span class="num muted">alongside</span>
+          </div>`,
+    })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
 
   drawer.innerHTML = `
     ${header(
@@ -273,20 +326,7 @@ export async function openActivityDrawer(
     <section>
       <div class="drawer-section">What happened</div>
       <div class="run-list">
-        ${runs
-          .map(
-            (r) => `
-          <div class="run">
-            <span class="run-time">${clock(r.start)}${r.secs >= 60 ? `–${clock(r.end)}` : ""}</span>
-            <span class="run-main">
-              <span>${escapeHtml(r.subject)}</span>
-              ${r.detail ? `<span class="run-detail">${escapeHtml(r.detail.slice(0, 140))}</span>` : ""}
-              ${r.asides.size ? `<span class="run-detail">${escapeHtml(asideText(r))}</span>` : ""}
-            </span>
-            <span class="num muted">${runDuration(r)}</span>
-          </div>`
-          )
-          .join("")}
+        ${timeline.map((t) => t.html).join("")}
       </div>
     </section>
   `;

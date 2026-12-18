@@ -40,7 +40,8 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
      agy_covered_hours REAL, iphone_health_covered_hours REAL, iphone_social_covered_hours REAL
    )
    Note: A source's metrics are NULL (not 0) on days it did not cover. sleep_secs is the night's sleep starting on that logical_day.
-   The *_secs activity columns are whole-category totals (gaming_secs is every game together). For one game, app, site, or person, use v_events: SUM(duration_secs) WHERE subject = 'League of Legends'.
+   The *_secs activity columns are whole-category totals (gaming_secs is every game together). For time on one game, app, site, or project, sum window rows: SUM(duration_secs) FROM v_events WHERE kind = 'window' AND subject = 'League of Legends'.
+   Only window rows are the user's own time. ai_session rows are an AI agent working, often while the user did something else: report them as agent time, never add them to the user's time.
 
 2. v_events(
      id INTEGER, start TEXT, end TEXT, start_local TEXT, end_local TEXT, logical_day TEXT,
@@ -350,12 +351,10 @@ def _top_subjects(db_path: Path) -> list[str]:
             r[0]
             for r in conn.execute(
                 """
-                SELECT s.name FROM events e
-                JOIN aliases a ON a.identifier = e.identifier
-                JOIN subjects s ON s.id = a.subject_id
-                WHERE e.source = 'activitywatch' AND e.start >= date('now', '-90 days')
-                GROUP BY s.id
-                ORDER BY SUM(julianday(e.end) - julianday(e.start)) DESC
+                SELECT subject FROM v_events
+                WHERE kind = 'window' AND subject_id IS NOT NULL AND start >= date('now', '-90 days')
+                GROUP BY subject_id
+                ORDER BY SUM(duration_secs) DESC
                 LIMIT 40
                 """
             )

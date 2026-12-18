@@ -276,8 +276,8 @@ def subject_detail(conn: sqlite3.Connection, subject_id: int, start_day: str, en
         SELECT e.identifier, MAX(a.proposed_by) AS proposed_by,
                COALESCE(SUM(CASE WHEN e.logical_day BETWEEN ? AND ? THEN e.duration_secs END), 0) AS range_secs,
                SUM(e.duration_secs) AS total_secs
-        FROM v_events e LEFT JOIN aliases a ON a.identifier = e.identifier
-        WHERE e.subject_id = ?
+        FROM v_events e JOIN aliases a ON a.identifier = e.identifier
+        WHERE a.subject_id = ?
         GROUP BY e.identifier
         ORDER BY range_secs DESC, total_secs DESC
         """,

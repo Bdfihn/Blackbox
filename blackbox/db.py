@@ -126,7 +126,15 @@ FROM events e
 LEFT JOIN tz_transitions t ON e.start >= t.utc_start AND e.start < t.utc_end
 LEFT JOIN tz_transitions t_end ON e.end >= t_end.utc_start AND e.end < t_end.utc_end
 LEFT JOIN aliases a ON a.identifier = e.identifier
-LEFT JOIN subjects sub ON sub.id = a.subject_id;
+LEFT JOIN subjects own ON own.id = a.subject_id
+LEFT JOIN subjects sub ON sub.id = CASE
+    WHEN e.kind = 'window' AND own.type = 'app' AND (own.category = 'coding' OR own.name = 'Claude') THEN COALESCE((
+        SELECT CASE WHEN COUNT(DISTINCT sa.subject_id) = 1 THEN MAX(sa.subject_id) END
+        FROM events s JOIN aliases sa ON sa.identifier = s.identifier
+        WHERE s.kind = 'ai_session' AND s.start < e.end AND s.end > e.start
+    ), own.id)
+    ELSE own.id
+END;
 
 CREATE VIEW v_activities AS
 SELECT
