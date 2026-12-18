@@ -487,7 +487,7 @@ def title_pending_activities(conn: sqlite3.Connection, llm, day_str: str | None 
 
     rows = conn.execute(
         f"""
-        SELECT id, start, end, logical_day, main_subject_id, main_subject, category, side_subjects, focused_secs
+        SELECT id, start, end, logical_day, main_subject, category, side_subjects, focused_secs
         FROM v_activities
         {where}
         ORDER BY start DESC
@@ -500,7 +500,7 @@ def title_pending_activities(conn: sqlite3.Connection, llm, day_str: str | None 
     for act in rows:
         ev_rows = conn.execute(
             """
-            SELECT source, kind, subject_id, subject, duration_secs, metadata
+            SELECT source, kind, subject, duration_secs, metadata
             FROM v_events
             WHERE start < ? AND end >= ?
             ORDER BY duration_secs DESC, start ASC
@@ -523,7 +523,7 @@ def title_pending_activities(conn: sqlite3.Connection, llm, day_str: str | None 
                     titles.append(t[:120])
             elif ev["kind"] == "commit" and meta.get("message"):
                 commits.append(f"{ev['subject']}: {meta['message'][:100]}")
-            elif ev["kind"] == "ai_session" and meta.get("summary") and ev["subject_id"] == act["main_subject_id"]:
+            elif ev["kind"] == "ai_session" and meta.get("summary") and act["category"] == "coding":
                 ai_summaries.append(meta["summary"][:200])
 
         if not titles and not commits and not ai_summaries:

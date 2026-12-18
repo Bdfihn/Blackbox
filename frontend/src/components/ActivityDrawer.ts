@@ -196,13 +196,12 @@ function toRuns(events: EventRow[]): Run[] {
 }
 
 function asideText(run: Run): string {
-  if (!run.asides.size) return "";
   const parts = [...run.asides.entries()]
+    .filter(([, a]) => a.secs >= 60 || a.secs === 0)
     .sort((a, b) => b[1].secs - a[1].secs)
-    .map(([name, a]) =>
-      `${name} ${a.secs >= 60 ? formatDuration(a.secs) : a.secs > 0 ? "<1m" : `${a.count} ${a.kind}${a.count > 1 ? "s" : ""}`}`
-    );
-  return `also ${parts.slice(0, 4).join(", ")}${parts.length > 4 ? ` and ${parts.length - 4} more` : ""}`;
+    .slice(0, 3)
+    .map(([name, a]) => `${name} ${a.secs >= 60 ? formatDuration(a.secs) : `${a.count} ${a.kind}${a.count > 1 ? "s" : ""}`}`);
+  return parts.length ? `also ${parts.join(", ")}` : "";
 }
 
 function runDuration(run: Run): string {
@@ -244,8 +243,10 @@ export async function openActivityDrawer(
     },
     ...side.map((s) => ({ id: s.subject_id, name: s.name, category: s.category, secs: s.duration_secs })),
   ].sort((a, b) => b.secs - a.secs);
+  const shownMix = mixRows.filter((m) => m.secs >= 60);
+  const hiddenMix = mixRows.length - shownMix.length;
   const maxSecs = mixRows[0]?.secs ?? 1;
-  const runs = toRuns(events.filter((ev) => ev.counted_secs > 0 || ev.duration_secs === 0));
+  const runs = toRuns(events.filter((ev) => ev.counted_secs > 0 || SOCIAL_KINDS.has(ev.kind)));
   const sessions = new Map<string, { source: string; subject: string; start: string; end: string; detail: string; secs: number }>();
   for (const ev of events) {
     const secs = overlapSecs(ev, startMs, endMs) - ev.counted_secs;
@@ -265,33 +266,16 @@ export async function openActivityDrawer(
       secs: longest ? secs : prev?.secs ?? secs,
     });
   }
-  const alongside = [...sessions.values()];
-  const timeline = [
-    ...runs.map((r) => ({
-      at: r.start,
-      html: `
-          <div class="run">
-            <span class="run-time">${clock(r.start)}${r.secs >= 60 ? `–${clock(r.end)}` : ""}</span>
-            <span class="run-main">
-              <span>${escapeHtml(r.subject)}</span>
-              ${r.detail ? `<span class="run-detail">${escapeHtml(r.detail.slice(0, 140))}</span>` : ""}
-              ${r.asides.size ? `<span class="run-detail">${escapeHtml(asideText(r))}</span>` : ""}
-            </span>
-            <span class="num muted">${runDuration(r)}</span>
-          </div>`,
-    })),
-    ...alongside.map((s) => ({
+  const meanwhile = [
+    ...[...sessions.values()].map((s) => ({
       at: s.start,
-      html: `
-          <div class="run run-alongside">
-            <span class="run-time">${clock(s.start)}–${clock(s.end)}</span>
-            <span class="run-main">
-              <span>${escapeHtml(AGENT_NAMES[s.source] ?? s.source)} on ${escapeHtml(s.subject)}</span>
-              ${s.detail ? `<span class="run-detail">${escapeHtml(s.detail.slice(0, 140))}</span>` : ""}
-            </span>
-            <span class="num muted">alongside</span>
-          </div>`,
+      time: `${clock(s.start)}–${clock(s.end)}`,
+      label: `${AGENT_NAMES[s.source] ?? s.source} worked on ${s.subject}`,
+      detail: s.detail,
     })),
+    ...events
+      .filter((ev) => ev.kind === "commit")
+      .map((ev) => ({ at: ev.start_local, time: clock(ev.start_local), label: `Commit to ${ev.subject}`, detail: eventDetail(ev) })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
   drawer.innerHTML = `
@@ -308,7 +292,7 @@ export async function openActivityDrawer(
     <section>
       <div class="drawer-section">In this activity</div>
       <div class="mix-list">
-        ${mixRows
+        ${shownMix
           .map(
             (m) => `
           <button class="mix-row" ${m.id != null ? `data-subject="${m.id}"` : "disabled"}>
@@ -321,14 +305,51 @@ export async function openActivityDrawer(
           )
           .join("")}
       </div>
+      ${hiddenMix ? `<div class="run-detail">${hiddenMix} more under a minute</div>` : ""}
     </section>
 
     <section>
       <div class="drawer-section">What happened</div>
       <div class="run-list">
-        ${timeline.map((t) => t.html).join("")}
+        ${runs
+          .map(
+            (r) => `
+          <div class="run">
+            <span class="run-time">${clock(r.start)}${r.secs >= 60 ? `–${clock(r.end)}` : ""}</span>
+            <span class="run-main">
+              <span>${escapeHtml(r.subject)}</span>
+              ${r.detail ? `<span class="run-detail">${escapeHtml(r.detail.slice(0, 140))}</span>` : ""}
+              ${asideText(r) ? `<span class="run-detail">${escapeHtml(asideText(r))}</span>` : ""}
+            </span>
+            <span class="num muted">${runDuration(r)}</span>
+          </div>`
+          )
+          .join("")}
       </div>
     </section>
+    ${
+      meanwhile.length
+        ? `
+    <section>
+      <div class="drawer-section">Meanwhile</div>
+      <div class="run-list">
+        ${meanwhile
+          .map(
+            (m) => `
+          <div class="run">
+            <span class="run-time">${m.time}</span>
+            <span class="run-main">
+              <span>${escapeHtml(m.label)}</span>
+              ${m.detail ? `<span class="run-detail">${escapeHtml(m.detail.slice(0, 140))}</span>` : ""}
+            </span>
+            <span></span>
+          </div>`
+          )
+          .join("")}
+      </div>
+    </section>`
+        : ""
+    }
   `;
 
   drawer.querySelector("[data-close]")?.addEventListener("click", close);

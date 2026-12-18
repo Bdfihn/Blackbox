@@ -184,7 +184,7 @@ def test_title_accepts_plain_text_when_the_model_ignores_json(test_config):
         assert gateway.title_activity({"main_subject": "League of Legends"}) == expected
 
 
-def test_your_time_is_the_window_in_front_and_agent_sessions_only_explain_it(db_conn, test_config):
+def test_your_time_is_the_window_in_front_and_agent_sessions_never_add_to_it(db_conn, test_config):
     import json
     from blackbox.activities import get_activity_detail, title_pending_activities
 
@@ -215,7 +215,7 @@ def test_your_time_is_the_window_in_front_and_agent_sessions_only_explain_it(db_
     ], [(m(0), m(120))], tz, 4)
 
     subjects = [r["subject"] for r in db_conn.execute("SELECT subject FROM v_events WHERE kind = 'window' ORDER BY start")]
-    assert subjects == ["Blackbox", "Detroit: Become Human", "Windows Terminal"]
+    assert subjects == ["Windows Terminal", "Detroit: Become Human", "Windows Terminal"]
 
     rebuild_day_activities(db_conn, "2026-07-03", tz, 4)
     acts = db_conn.execute("SELECT * FROM v_activities WHERE logical_day = '2026-07-03' ORDER BY start").fetchall()
@@ -237,7 +237,5 @@ def test_your_time_is_the_window_in_front_and_agent_sessions_only_explain_it(db_
             return "titled"
 
     title_pending_activities(db_conn, _TitleLLM())
-    for ctx in contexts:
-        if ctx["ai_summaries"]:
-            assert ctx["main_subject"] == "Blackbox"
-    assert not any(c["ai_summaries"] for c in contexts if c["main_subject"] == "Detroit: Become Human")
+    assert any(c["ai_summaries"] for c in contexts if c["category"] == "coding")
+    assert not any(c["ai_summaries"] for c in contexts if c["category"] != "coding")

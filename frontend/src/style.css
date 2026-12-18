@@ -875,10 +875,6 @@ select {
   font-size: 13px;
 }
 
-.run-alongside {
-  opacity: 0.6;
-}
-
 .run-link {
   padding: 7px 8px;
   margin: 0 -8px;
