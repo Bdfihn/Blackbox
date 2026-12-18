@@ -1,0 +1,39 @@
+timezone = "America/Chicago"
+day_boundary_hour = 4
+initial_lookback_days = 7
+
+[sources.activitywatch]
+url = "http://host.docker.internal:5600/api/0"
+poll_interval_seconds = 300
+
+[sources.git]
+repos_root = "/app/git_repos"
+poll_interval_seconds = 300
+
+[sources.claude_code]
+transcripts_root = "/app/claude_transcripts"
+poll_interval_seconds = 300
+
+[sources.agy]
+root = "/app/agy"
+poll_interval_seconds = 300
+
+[sources.iphone]
+backup_paths = ["/app/iphone_backup", "/app/iphone_backup2"]
+poll_interval_seconds = 900
+
+[ollama]
+host = "http://host.docker.internal:11434"
+num_ctx = 32768
+
+[ollama.models]
+summarize = "gemma4:e4b"
+classify = "gemma4:e4b"
+label = "gemma4:e4b"
+diary = "gemma4:e4b"
+ask = "gemma4:e4b"
+
+[storage]
+db_path = "/data/blackbox.db"
+diary_dir = "/app/diary"
+static_dir = "/app/static"

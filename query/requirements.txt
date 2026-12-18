@@ -1,4 +1,0 @@
-qdrant-client==1.9.1
-ollama==0.2.1
-flask==3.0.3
-flask-cors==6.0.5

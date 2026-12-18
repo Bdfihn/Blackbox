@@ -1,0 +1,230 @@
+from datetime import datetime
+import json
+import sqlite3
+
+from .tz import UTC, format_utc
+
+BUILTIN_IDENTIFIERS: dict[str, tuple[str, str, str]] = {
+    "apple_health_sleep": ("Sleep", "sleep", "sleep"),
+    "iphone_steps": ("Steps", "health", "health"),
+    "apple_watch_hr": ("Heart Rate", "health", "health"),
+    "apple_watch_effort": ("Physical Effort", "health", "health"),
+    "apple_health_resting_hr": ("Resting HR", "health", "health"),
+    "apple_health_hrv": ("HRV", "health", "health"),
+    "apple_health_walking_hr": ("Walking HR", "health", "health"),
+    "apple_health_vo2_max": ("VO2 Max", "health", "health"),
+    "apple_health_exercise": ("Exercise Minutes", "health", "health"),
+    "apple_health_daylight": ("Time in Daylight", "health", "health"),
+    "apple_health_respiratory_rate": ("Respiratory Rate", "health", "health"),
+}
+
+
+def _now_utc() -> str:
+    return format_utc(datetime.now(UTC))
+
+
+def ensure_entity(
+    conn: sqlite3.Connection,
+    name: str,
+    etype: str,
+    category: str,
+) -> int:
+    now = _now_utc()
+    row = conn.execute("SELECT id FROM entities WHERE name = ?", (name,)).fetchone()
+    if row:
+        return int(row["id"])
+    cur = conn.execute(
+        "INSERT INTO entities (name, type, category, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        (name, etype, category, now, now),
+    )
+    return int(cur.lastrowid)
+
+
+def upsert_alias(
+    conn: sqlite3.Connection,
+    identifier: str,
+    entity_id: int,
+    proposed_by: str = "llm",
+    confidence: float | None = None,
+) -> None:
+    now = _now_utc()
+    conn.execute(
+        """
+        INSERT INTO aliases (identifier, entity_id, proposed_by, confidence, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(identifier) DO UPDATE SET
+            entity_id = excluded.entity_id,
+            proposed_by = excluded.proposed_by,
+            confidence = excluded.confidence,
+            updated_at = excluded.updated_at
+        """,
+        (identifier, entity_id, proposed_by, confidence, now, now),
+    )
+
+
+def _deterministic_classification(identifier: str, sources: set[str], kinds: set[str]) -> tuple[str, str, str] | None:
+    if identifier in BUILTIN_IDENTIFIERS:
+        return BUILTIN_IDENTIFIERS[identifier]
+    if "workout" in kinds:
+        return (identifier, "workout", "health")
+    if "interaction" in kinds or sources == {"iphone_social"}:
+        return (identifier, "contact", "communication")
+    if {"commit", "ai_session"} & kinds:
+        return (identifier, "project", "coding")
+    return None
+
+
+def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, limit: int = 25) -> int:
+    unseen_rows = conn.execute(
+        """
+        SELECT DISTINCT e.identifier
+        FROM events e
+        LEFT JOIN aliases a ON a.identifier = e.identifier
+        WHERE a.identifier IS NULL
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    if not unseen_rows:
+        return 0
+
+    existing_entities = [
+        dict(r)
+        for r in conn.execute("SELECT id, name, type, category FROM entities ORDER BY name").fetchall()
+    ]
+    resolved = 0
+
+    for row in unseen_rows:
+        identifier = row["identifier"]
+        samples = conn.execute(
+            "SELECT source, kind, metadata FROM events WHERE identifier = ? ORDER BY start DESC LIMIT 12",
+            (identifier,),
+        ).fetchall()
+        sources = {s["source"] for s in samples}
+        kinds = {s["kind"] for s in samples}
+
+        rule_match = _deterministic_classification(identifier, sources, kinds)
+        if rule_match:
+            name, etype, cat = rule_match
+            with conn:
+                entity_id = ensure_entity(conn, name, etype, cat)
+                upsert_alias(conn, identifier, entity_id, proposed_by="rule", confidence=1.0)
+            resolved += 1
+            continue
+
+        if llm is None:
+            continue
+
+        sample_titles: list[str] = []
+        for s in samples:
+            try:
+                meta = json.loads(s["metadata"] or "{}")
+            except json.JSONDecodeError:
+                meta = {}
+            title = meta.get("title") or meta.get("message") or meta.get("summary") or ""
+            if title and title not in sample_titles:
+                sample_titles.append(str(title)[:120])
+
+        proposal = llm.classify_identifier(identifier, sorted(sources), sample_titles, existing_entities)
+        if not proposal:
+            continue
+
+        with conn:
+            entity_id = ensure_entity(conn, proposal["name"], proposal["type"], proposal["category"])
+            upsert_alias(
+                conn,
+                identifier,
+                entity_id,
+                proposed_by="llm",
+                confidence=proposal.get("confidence"),
+            )
+            if not any(e["id"] == entity_id for e in existing_entities):
+                existing_entities.append({
+                    "id": entity_id,
+                    "name": proposal["name"],
+                    "type": proposal["type"],
+                    "category": proposal["category"],
+                })
+        resolved += 1
+
+    return resolved
+
+
+def list_entities(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT
+            e.id,
+            e.name,
+            e.type,
+            e.category,
+            e.created_at,
+            e.updated_at,
+            COUNT(DISTINCT a.identifier) AS alias_count
+        FROM entities e
+        LEFT JOIN aliases a ON a.entity_id = e.id
+        GROUP BY e.id
+        ORDER BY e.name
+        """
+    ).fetchall()
+    result = []
+    for r in rows:
+        item = dict(r)
+        aliases = conn.execute(
+            "SELECT identifier, proposed_by, confidence FROM aliases WHERE entity_id = ? ORDER BY identifier",
+            (r["id"],),
+        ).fetchall()
+        item["aliases"] = [dict(a) for a in aliases]
+        result.append(item)
+    return result
+
+
+def update_entity(
+    conn: sqlite3.Connection,
+    entity_id: int,
+    name: str | None = None,
+    etype: str | None = None,
+    category: str | None = None,
+) -> dict | None:
+    row = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    if not row:
+        return None
+    new_name = (name or row["name"]).strip()
+    new_type = (etype or row["type"]).strip()
+    new_cat = (category or row["category"]).strip()
+    now = _now_utc()
+    with conn:
+        conn.execute(
+            "UPDATE entities SET name = ?, type = ?, category = ?, updated_at = ? WHERE id = ?",
+            (new_name, new_type, new_cat, now, entity_id),
+        )
+    updated = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    return dict(updated) if updated else None
+
+
+def reassign_alias(
+    conn: sqlite3.Connection,
+    identifier: str,
+    entity_id: int | None = None,
+    name: str | None = None,
+    etype: str | None = None,
+    category: str | None = None,
+) -> dict:
+    with conn:
+        if entity_id is not None:
+            target = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
+            if not target:
+                raise ValueError(f"Entity {entity_id} not found")
+            target_id = int(target["id"])
+        else:
+            if not name:
+                raise ValueError("Either entity_id or name is required")
+            target_id = ensure_entity(
+                conn,
+                name.strip(),
+                (etype or "other").strip(),
+                (category or "other").strip(),
+            )
+        upsert_alias(conn, identifier, target_id, proposed_by="user", confidence=1.0)
+    ent = conn.execute("SELECT * FROM entities WHERE id = ?", (target_id,)).fetchone()
+    return {"identifier": identifier, "entity": dict(ent)}
