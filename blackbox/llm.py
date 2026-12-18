@@ -135,3 +135,30 @@ class OllamaGateway:
         except Exception as exc:
             log.warning("LLM title_activity failed: %s", exc)
             return None
+
+    def suggest_questions(self, context: dict, slots: dict[str, str]) -> dict[str, str] | None:
+        schema = {
+            "type": "object",
+            "properties": {slot: {"type": "string"} for slot in slots},
+            "required": list(slots),
+        }
+        prompt = (
+            "Write example questions a person could ask about their own tracked activity, one per slot below.\n"
+            "Each question must be short, start like a natural question, mention real names from the recent data where it fits, "
+            "contain no numbers or dates, and be answerable from PC activity, sleep and health, or git commits.\n"
+            "Slots, each with an example of its kind:\n"
+            + "\n".join(f"- {slot}: {example}" for slot, example in slots.items())
+            + f"\nRecent data: {json.dumps(context, ensure_ascii=False)}"
+        )
+        try:
+            response = self._client.chat(
+                model=self._cfg.models.ask,
+                messages=[{"role": "user", "content": prompt}],
+                format=schema,
+                options={"num_ctx": min(self._cfg.ollama_num_ctx, 8192), "temperature": 0.7},
+            )
+            data = json.loads(response["message"]["content"])
+            return {slot: str(data.get(slot) or "").strip() for slot in slots}
+        except Exception as exc:
+            log.warning("LLM suggest_questions failed: %s", exc)
+            return None

@@ -1,4 +1,5 @@
 import * as Plot from "@observablehq/plot";
+import { escapeHtml } from "../format";
 import type { AskStreamEvent } from "../types";
 
 export function renderToolResultBlock(container: HTMLElement, event: AskStreamEvent): void {
@@ -203,8 +204,4 @@ export function renderToolResultBlock(container: HTMLElement, event: AskStreamEv
     card.appendChild(list);
     container.appendChild(card);
   }
-}
-
-function escapeHtml(raw: string): string {
-  return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

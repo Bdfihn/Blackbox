@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .activities import get_activity_detail
-from .ask import stream_ask
+from .ask import DailySuggestions, stream_ask
 from .config import AppConfig, load_config
 from .db import connect_ro, connect_rw, init_db
 from .llm import OllamaGateway
@@ -317,6 +317,13 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None) -> 
         day = _valid_date(body.date)
         touched = await asyncio.to_thread(pipe.ingest_day, day)
         return {"ingested": day, "touched_days": touched}
+
+    suggestions = DailySuggestions()
+
+    @app.get("/api/suggestions")
+    async def get_suggestions():
+        today = logical_day_for_dt(datetime.now(UTC), config.tz, config.day_boundary_hour)
+        return {"questions": await asyncio.to_thread(suggestions.get, config.db_path, llm, today)}
 
     @app.post("/api/ask")
     async def ask_endpoint(body: AskRequest):

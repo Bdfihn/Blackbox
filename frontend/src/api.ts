@@ -89,3 +89,9 @@ export async function* streamAskQuestion(question: string): AsyncGenerator<AskSt
     }
   }
 }
+
+export async function fetchSuggestions(): Promise<string[]> {
+  const res = await fetch("/api/suggestions");
+  if (!res.ok) throw new Error(`Suggestions failed: ${res.status}`);
+  return (await res.json()).questions;
+}

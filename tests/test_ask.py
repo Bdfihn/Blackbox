@@ -111,3 +111,30 @@ def test_stream_ask_retries_sql_error_and_streams_answer(db_conn, test_config):
     assert tool_results[1]["result"]["ok"] is True
     tokens = "".join(e["text"] for e in events if e["type"] == "token")
     assert tokens == "There are 0 days."
+
+
+class _FakeSuggester:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = 0
+
+    def suggest_questions(self, context, slots):
+        self.calls += 1
+        return self.replies.pop(0)
+
+
+def test_daily_suggestions_cache_per_day_and_fall_back(db_conn, test_config):
+    from blackbox.ask import QUESTION_SLOTS, DailySuggestions
+
+    good = {slot: f"What about my {slot} lately?" for slot in QUESTION_SLOTS}
+    junk = dict(good, sleep="sleep", projects="x" * 200 + "?")
+    llm = _FakeSuggester([None, good, junk])
+    daily = DailySuggestions()
+
+    assert daily.get(test_config.db_path, llm, "2026-01-01") == list(QUESTION_SLOTS.values())
+    assert daily.get(test_config.db_path, llm, "2026-01-01") == list(good.values())
+    assert daily.get(test_config.db_path, llm, "2026-01-01") == list(good.values())
+    assert llm.calls == 2
+
+    mixed = daily.get(test_config.db_path, llm, "2026-01-02")
+    assert mixed == [good["time"], QUESTION_SLOTS["sleep"], good["relationship"], QUESTION_SLOTS["projects"]]

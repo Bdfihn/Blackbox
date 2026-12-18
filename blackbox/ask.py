@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 import re
 import sqlite3
+import threading
 import time
 from typing import Iterator
 
@@ -340,6 +341,72 @@ def _system_prompt(cfg: AppConfig) -> str:
         "Keep your answer concise, factual, and mindful of partial coverage (covered_hours < 24 or NULL values).\n\n"
         + SCHEMA_DOC
     )
+
+
+QUESTION_SLOTS = {
+    "time": "What did I spend the most time on last week?",
+    "sleep": "How is my sleep over the past 14 days?",
+    "relationship": "Is there a correlation between gaming hours and sleep duration?",
+    "projects": "Which git repos did I commit to most this month?",
+}
+
+
+def suggestion_context(conn: sqlite3.Connection, today: str) -> dict:
+    top = conn.execute(
+        """
+        SELECT subject, category FROM v_events
+        WHERE source = 'activitywatch' AND logical_day > date(?, '-7 days')
+        GROUP BY subject_id, subject ORDER BY SUM(duration_secs) DESC LIMIT 6
+        """,
+        (today,),
+    ).fetchall()
+    repos = conn.execute(
+        """
+        SELECT subject FROM v_events
+        WHERE kind = 'commit' AND logical_day > date(?, '-30 days')
+        GROUP BY subject ORDER BY COUNT(*) DESC LIMIT 4
+        """,
+        (today,),
+    ).fetchall()
+    nights = conn.execute(
+        "SELECT COUNT(*) FROM v_days WHERE sleep_secs IS NOT NULL AND logical_day > date(?, '-14 days')",
+        (today,),
+    ).fetchone()[0]
+    return {
+        "top_subjects_this_week": [f"{r['subject']} ({r['category']})" for r in top],
+        "repos_with_recent_commits": [r["subject"] for r in repos],
+        "nights_with_sleep_data_last_two_weeks": nights,
+    }
+
+
+def _usable_question(text: str) -> bool:
+    return 10 <= len(text) <= 120 and text.endswith("?") and "\n" not in text
+
+
+class DailySuggestions:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._day: str | None = None
+        self._questions: list[str] = []
+
+    def get(self, db_path: Path, llm, today: str) -> list[str]:
+        with self._lock:
+            if self._day == today:
+                return self._questions
+            conn = connect_ro(db_path)
+            try:
+                context = suggestion_context(conn, today)
+            finally:
+                conn.close()
+            proposed = llm.suggest_questions(context, QUESTION_SLOTS) if llm else None
+            if not proposed:
+                return list(QUESTION_SLOTS.values())
+            self._questions = [
+                proposed[slot] if _usable_question(proposed.get(slot, "")) else fallback
+                for slot, fallback in QUESTION_SLOTS.items()
+            ]
+            self._day = today
+            return self._questions
 
 
 def stream_ask(cfg: AppConfig, llm_client, question: str) -> Iterator[dict]:

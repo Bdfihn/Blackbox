@@ -1,4 +1,5 @@
-import { streamAskQuestion } from "../api";
+import { fetchSuggestions, streamAskQuestion } from "../api";
+import { escapeHtml } from "../format";
 import { renderToolResultBlock } from "./AskChart";
 
 const EXAMPLES = [
@@ -11,6 +12,7 @@ const EXAMPLES = [
 export class AskView {
   private root: HTMLElement;
   private busy = false;
+  private questions: string[] = EXAMPLES;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -23,9 +25,7 @@ export class AskView {
           <input type="text" id="ask-input" placeholder="Ask anything about your timeline, sleep, projects, or correlations..." autocomplete="off">
           <button type="submit" id="ask-submit">Ask</button>
         </form>
-        <div class="chip-row">
-          ${EXAMPLES.map((q) => `<button type="button" class="chip">${q}</button>`).join("")}
-        </div>
+        <div class="chip-row" id="ask-chips"></div>
         <div id="ask-tools"></div>
         <div id="ask-answer"></div>
       </div>
@@ -40,7 +40,19 @@ export class AskView {
       void this.run(input.value.trim());
     });
 
-    this.root.querySelectorAll(".chip").forEach((chip) => {
+    this.renderChips(input);
+    void fetchSuggestions()
+      .then((questions) => {
+        this.questions = questions;
+        if (input.isConnected) this.renderChips(input);
+      })
+      .catch(() => undefined);
+  }
+
+  private renderChips(input: HTMLInputElement): void {
+    const row = this.root.querySelector("#ask-chips") as HTMLElement;
+    row.innerHTML = this.questions.map((q) => `<button type="button" class="chip">${escapeHtml(q)}</button>`).join("");
+    row.querySelectorAll(".chip").forEach((chip) => {
       chip.addEventListener("click", () => {
         if (this.busy) return;
         input.value = chip.textContent ?? "";
