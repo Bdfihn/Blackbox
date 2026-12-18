@@ -76,7 +76,7 @@ export function renderCategoryChart(
 ): void {
   container.innerHTML = "";
   if (!totals.length) {
-    container.innerHTML = `<div class="empty-msg">No category activity in this range.</div>`;
+    container.innerHTML = `<div class="empty-msg">No data</div>`;
     return;
   }
 
@@ -111,7 +111,7 @@ export function renderSubjectChart(
   container.innerHTML = "";
   const top = totals.slice(0, 12);
   if (!top.length) {
-    container.innerHTML = `<div class="empty-msg">No tracked time in this range.</div>`;
+    container.innerHTML = `<div class="empty-msg">No data</div>`;
     return;
   }
 

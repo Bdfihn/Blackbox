@@ -54,6 +54,25 @@ function header(title: string, sub: string, actions: string): string {
     </div>`;
 }
 
+function toggle(group: string, count: number): string {
+  if (!count) return "";
+  return `<button class="toggle-btn" data-toggle="${group}" data-count="${count}" aria-expanded="false">
+    <span>Show ${count} more</span>
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>`;
+}
+
+function wireToggles(drawer: HTMLElement): void {
+  drawer.querySelectorAll<HTMLElement>("[data-toggle]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const open = btn.getAttribute("aria-expanded") !== "true";
+      btn.setAttribute("aria-expanded", String(open));
+      drawer.querySelectorAll<HTMLElement>(`[data-group="${btn.dataset.toggle}"]`).forEach((row) => (row.hidden = !open));
+      (btn.querySelector("span") as HTMLElement).textContent = open ? "Show less" : `Show ${btn.dataset.count} more`;
+    })
+  );
+}
+
 function dot(category: string): string {
   return `<span class="legend-dot" style="background:${CATEGORY_COLORS[category] ?? CATEGORY_COLORS.other}"></span>`;
 }
@@ -225,9 +244,7 @@ export async function openActivityDrawer(
   drawer.innerHTML = `
     ${header(
       escapeHtml(detail.title),
-      `${detail.logical_day} · ${clock(detail.start_local)}–${clock(detail.end_local)} · ${formatDuration(detail.focused_secs)} · title by ${
-        detail.title_source === "user" ? "you" : detail.title_source === "llm" ? "the model" : "placeholder"
-      }`,
+      `${detail.logical_day} · ${clock(detail.start_local)}–${clock(detail.end_local)} · ${formatDuration(detail.focused_secs)}`,
       `<button class="btn" data-rename>Rename</button>`
     )}
     <div class="drawer-row" data-rename-row hidden>
@@ -319,9 +336,8 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
 
   const rangeSecs = detail.identifiers.reduce((sum, i) => sum + i.range_secs, 0);
   const minorCount = detail.identifiers.filter((ident, i) => !(ident.range_secs >= 60 || i < 3)).length;
-  const shown = detail.activities.filter((a) => a.role === "main" || a.own_secs >= 60);
-  const brief = detail.activities.filter((a) => a.role === "side" && a.own_secs < 60);
-  const briefSecs = brief.reduce((sum, a) => sum + a.own_secs, 0);
+  const isBrief = (a: SubjectDetail["activities"][number]) => a.role === "side" && a.own_secs < 60;
+  const briefCount = detail.activities.filter(isBrief).length;
   const rangeText = range.start === range.end ? range.start : `${range.start} to ${range.end}`;
   const reload = () => {
     onChanged();
@@ -346,7 +362,7 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
         ${detail.identifiers
           .map(
             (ident, i) => `
-          <div class="ident" ${ident.range_secs >= 60 || i < 3 ? "" : "data-minor hidden"}>
+          <div class="ident" ${ident.range_secs >= 60 || i < 3 ? "" : `data-group="idents" hidden`}>
             <div class="ident-main">
               <code class="clip" title="${escapeHtml(ident.identifier)}">${escapeHtml(ident.identifier)}</code>
               ${ident.titles.map((t) => `<span class="run-detail clip" title="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join("")}
@@ -358,7 +374,7 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
           </div>`
           )
           .join("")}
-        ${minorCount ? `<button class="link-btn" data-more>Show ${minorCount} more</button>` : ""}
+        ${toggle("idents", minorCount)}
       </div>
     </section>
 
@@ -366,22 +382,22 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
       <div class="drawer-section">Activities</div>
       <div class="run-list">
         ${
-          shown.length
-            ? shown
+          detail.activities.length
+            ? detail.activities
                 .map(
                   (a) => `
-          <button class="run run-link" data-activity="${a.id}">
+          <button class="run run-link" data-activity="${a.id}" ${isBrief(a) ? `data-group="brief" hidden` : ""}>
             <span class="run-time">${a.logical_day.slice(5)} ${clock(a.start_local)}</span>
             <span class="run-main"><span>${escapeHtml(a.title)}</span>${
                     a.role === "side" ? `<span class="run-detail">during ${escapeHtml(a.main_subject)}</span>` : ""
                   }</span>
-            <span class="num muted">${formatDuration(a.own_secs)}</span>
+            <span class="num muted">${a.own_secs >= 60 ? formatDuration(a.own_secs) : "<1m"}</span>
           </button>`
                 )
                 .join("")
-            : `<div class="empty-msg">None in this range.</div>`
+            : `<div class="empty-msg">None</div>`
         }
-        ${brief.length ? `<div class="card-sub run-note">Also briefly in ${brief.length} more (${formatDuration(briefSecs)})</div>` : ""}
+        ${toggle("brief", briefCount)}
       </div>
     </section>
   `;
@@ -391,10 +407,7 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
     const row = drawer.querySelector("[data-edit-row]") as HTMLElement;
     row.hidden = !row.hidden;
   });
-  drawer.querySelector("[data-more]")?.addEventListener("click", (ev) => {
-    drawer.querySelectorAll<HTMLElement>("[data-minor]").forEach((row) => (row.hidden = false));
-    (ev.currentTarget as HTMLElement).remove();
-  });
+  wireToggles(drawer);
   drawer.querySelector("[data-save]")?.addEventListener("click", async () => {
     const name = (drawer.querySelector("[data-name]") as HTMLInputElement).value.trim();
     if (!name) return;

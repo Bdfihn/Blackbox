@@ -22,7 +22,7 @@ export class AskView {
     this.root.innerHTML = `
       <div class="ask-wrap">
         <form class="ask-form" id="ask-form">
-          <input type="text" id="ask-input" placeholder="Ask anything about your timeline, sleep, projects, or correlations..." autocomplete="off">
+          <input type="text" id="ask-input" placeholder="Ask about your data" autocomplete="off">
           <button type="submit" id="ask-submit">Ask</button>
         </form>
         <div class="chip-row" id="ask-chips"></div>
@@ -91,7 +91,7 @@ export class AskView {
         }
       }
       if (!proseEl && !toolsEl.children.length) {
-        answerEl.innerHTML = `<div class="empty-msg">No response returned.</div>`;
+        answerEl.innerHTML = `<div class="empty-msg">No answer</div>`;
       }
     } catch (err) {
       answerEl.innerHTML = `<div class="tool-card" style="color:#ef4444">${String(err)}</div>`;

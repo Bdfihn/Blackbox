@@ -91,26 +91,22 @@ export function renderTimelinePlot(
     boundaryHour: number;
     activities: ActivityRow[];
     coverage: CoverageRow[];
-    zoomDomain: [number, number];
-    onZoomChange: (next: [number, number]) => void;
     onSelectActivity: (id: number) => void;
     tooltipEl: HTMLElement;
   }
 ): void {
   container.innerHTML = "";
   const days = listDaysBetween(opts.startDay, opts.endDay);
-  const [z0, z1] = opts.zoomDomain;
 
   const items: TimelineItem[] = [];
   for (const s of opts.activities) {
     const x1 = toHourOffset(s.start_local, opts.boundaryHour);
     const x2 = Math.min(24, x1 + Math.max(0.05, s.duration_secs / 3600));
-    if (x2 < z0 || x1 > z1) continue;
     items.push({
       id: s.id,
       day: s.logical_day,
-      x1: Math.max(z0, x1),
-      x2: Math.min(z1, x2),
+      x1,
+      x2,
       category: s.category,
       subject: s.main_subject,
       title: s.title,
@@ -122,9 +118,7 @@ export function renderTimelinePlot(
     });
   }
 
-  const uncovered = computeUncoveredBands(days, opts.coverage, opts.boundaryHour, opts.today)
-    .filter((b) => b.x2 > z0 && b.x1 < z1)
-    .map((b) => ({ ...b, x1: Math.max(z0, b.x1), x2: Math.min(z1, b.x2) }));
+  const uncovered = computeUncoveredBands(days, opts.coverage, opts.boundaryHour, opts.today);
 
   const width = Math.max(700, container.clientWidth || 960);
   const height = Math.max(110, days.length * 36 + 50);
@@ -137,7 +131,7 @@ export function renderTimelinePlot(
     marginTop: 10,
     marginBottom: 32,
     x: {
-      domain: [z0, z1],
+      domain: [0, 24],
       label: null,
       grid: true,
       tickFormat: (d) => formatOffsetTick(Number(d), opts.boundaryHour),
@@ -170,7 +164,7 @@ export function renderTimelinePlot(
         insetTop: 1,
         insetBottom: 1,
       }),
-      Plot.ruleX([z0]),
+      Plot.ruleX([0]),
     ],
   });
 
@@ -218,32 +212,6 @@ export function renderTimelinePlot(
     });
   });
 
-  plot.addEventListener(
-    "wheel",
-    (e) => {
-      const ev = e as WheelEvent;
-      if (!ev.ctrlKey && !ev.shiftKey && Math.abs(ev.deltaY) < 4) return;
-      ev.preventDefault();
-      const span = z1 - z0;
-      const factor = ev.deltaY > 0 ? 1.25 : 0.8;
-      const nextSpan = Math.min(24, Math.max(2, span * factor));
-      const rect = plot.getBoundingClientRect();
-      const ratio = Math.min(1, Math.max(0, (ev.clientX - rect.left - 88) / Math.max(1, rect.width - 104)));
-      const anchor = z0 + span * ratio;
-      let next0 = anchor - nextSpan * ratio;
-      let next1 = next0 + nextSpan;
-      if (next0 < 0) {
-        next0 = 0;
-        next1 = nextSpan;
-      }
-      if (next1 > 24) {
-        next1 = 24;
-        next0 = Math.max(0, 24 - nextSpan);
-      }
-      opts.onZoomChange([Number(next0.toFixed(2)), Number(next1.toFixed(2))]);
-    },
-    { passive: false }
-  );
 
   container.appendChild(plot);
 }

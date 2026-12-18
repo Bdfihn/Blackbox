@@ -1,5 +1,5 @@
 import { fetchDashboard } from "../api";
-import { addDays, CATEGORY_COLORS, formatDuration, formatOffsetTick } from "../format";
+import { addDays, CATEGORY_COLORS } from "../format";
 import type { DashboardResponse, HealthInfo } from "../types";
 import { renderCategoryChart, renderSubjectChart } from "./BreakdownCharts";
 import { openActivityDrawer, openSubjectDrawer } from "./ActivityDrawer";
@@ -15,7 +15,6 @@ export class DashboardView {
   private startDay: string;
   private endDay: string;
   private category = "";
-  private zoomDomain: [number, number] = [0, 24];
   private tooltipEl: HTMLElement;
   private lastData: DashboardResponse | null = null;
 
@@ -89,14 +88,9 @@ export class DashboardView {
         }
       </div>
 
-      <div id="dash-kpis" class="kpi-grid"></div>
-
       <div class="card">
         <div class="card-header">
-          <div>
-            <div class="card-title">Activity Timeline</div>
-            <div class="card-sub" id="timeline-sub">${formatOffsetTick(0, this.health.day_boundary_hour)} to ${formatOffsetTick(0, this.health.day_boundary_hour)} · Shift/Ctrl+Scroll to zoom · Click an activity to inspect or retitle</div>
-          </div>
+          <div class="card-title">Activity Timeline</div>
         </div>
         <div id="timeline-plot" class="plot-wrap"></div>
         <div id="timeline-legend" class="legend"></div>
@@ -106,14 +100,12 @@ export class DashboardView {
         <div class="card">
           <div class="card-header">
             <div class="card-title">Totals by Category</div>
-            <div class="card-sub">Click a bar to filter</div>
           </div>
           <div id="category-chart" class="plot-wrap"></div>
         </div>
         <div class="card">
           <div class="card-header">
             <div class="card-title">Totals by Subject</div>
-            <div class="card-sub">Click a bar to see what's in it</div>
           </div>
           <div id="subject-chart" class="plot-wrap"></div>
         </div>
@@ -168,56 +160,7 @@ export class DashboardView {
       category: this.category || undefined,
     });
     this.lastData = data;
-    this.renderKpis(data);
     this.renderCharts();
-  }
-
-  private renderKpis(data: DashboardResponse): void {
-    const el = this.root.querySelector("#dash-kpis");
-    if (!el) return;
-    const awCovered = data.days.filter((d) => d.aw_covered_hours > 0);
-    const totalActive = awCovered.length
-      ? awCovered.reduce((acc, d) => acc + (d.active_secs ?? 0), 0)
-      : null;
-    const totalAwHours = data.days.reduce((acc, d) => acc + d.aw_covered_hours, 0);
-
-    const gitCovered = data.days.filter((d) => d.git_covered_hours > 0);
-    const totalCommits = gitCovered.length
-      ? gitCovered.reduce((acc, d) => acc + (d.commits ?? 0), 0)
-      : null;
-
-    const sleepDays = data.days.filter((d) => d.iphone_health_covered_hours > 0 && d.sleep_secs != null);
-    const avgSleep = sleepDays.length
-      ? sleepDays.reduce((acc, d) => acc + (d.sleep_secs ?? 0), 0) / sleepDays.length
-      : null;
-
-    const aiDays = data.days.filter((d) => d.claude_code_covered_hours + d.agy_covered_hours > 0);
-    const totalAi = aiDays.length
-      ? aiDays.reduce((acc, d) => acc + (d.ai_sessions ?? 0), 0)
-      : null;
-
-    el.innerHTML = `
-      <div class="kpi-card">
-        <div class="kpi-label">Active PC Time</div>
-        <div class="kpi-value">${formatDuration(totalActive)}</div>
-        <div class="kpi-sub">${totalAwHours.toFixed(1)}h AW covered</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Avg Sleep</div>
-        <div class="kpi-value">${formatDuration(avgSleep)}</div>
-        <div class="kpi-sub">${sleepDays.length} nights covered</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Git Commits</div>
-        <div class="kpi-value">${totalCommits != null ? totalCommits : "—"}</div>
-        <div class="kpi-sub">${gitCovered.length} days covered</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">AI Sessions</div>
-        <div class="kpi-value">${totalAi != null ? totalAi : "—"}</div>
-        <div class="kpi-sub">${data.activities.length} activities shown</div>
-      </div>
-    `;
   }
 
   private renderCharts(): void {
@@ -231,11 +174,6 @@ export class DashboardView {
         boundaryHour: this.health.day_boundary_hour,
         activities: this.lastData.activities,
         coverage: this.lastData.coverage,
-        zoomDomain: this.zoomDomain,
-        onZoomChange: (next) => {
-          this.zoomDomain = next;
-          this.renderCharts();
-        },
         onSelectActivity: (id) => {
           void openActivityDrawer(id, () => void this.load(), { start: this.startDay, end: this.endDay });
         },

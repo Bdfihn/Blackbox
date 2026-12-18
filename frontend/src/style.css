@@ -639,18 +639,32 @@ select {
   margin-bottom: 4px;
 }
 
-.run-note {
-  padding-top: 8px;
-}
 
-.link-btn {
+
+.toggle-btn {
   align-self: flex-start;
-  margin-top: 8px;
-  padding: 0;
-  background: none;
-  border: 0;
-  color: var(--accent, #60a5fa);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 5px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+}
+
+.toggle-btn:hover {
+  color: inherit;
+}
+
+.toggle-btn svg {
+  transition: transform 0.15s ease;
+}
+
+.toggle-btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }

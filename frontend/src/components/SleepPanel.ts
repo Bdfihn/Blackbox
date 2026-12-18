@@ -142,7 +142,7 @@ export function renderSleepPanel(container: HTMLElement, days: DayRow[], stages:
   container.innerHTML = "";
   const coveredDays = days.filter((d) => d.iphone_health_covered_hours > 0);
   if (!coveredDays.length) {
-    container.innerHTML = `<div class="empty-msg">No iPhone Health coverage for this range.</div>`;
+    container.innerHTML = `<div class="empty-msg">No data</div>`;
     return;
   }
 
@@ -162,7 +162,7 @@ export function renderSleepPanel(container: HTMLElement, days: DayRow[], stages:
     <div class="kpi-card">
       <div class="kpi-label">Avg Sleep</div>
       <div class="kpi-value">${formatDuration(avgSleep)}</div>
-      <div class="kpi-sub">${sleepDays.length} nights recorded</div>
+      <div class="kpi-sub">${sleepDays.length} nights</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Avg Resting HR</div>
