@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import logging
 from pathlib import Path
@@ -174,6 +174,15 @@ class AgySource:
 
         coverage = [(start, end)] if end > start else []
         return IngestResult(events=events, coverage=coverage, error=False)
+
+    def rebuild_event(self, session_uuid: str, start: datetime, end: datetime) -> dict | None:
+        if not self._root:
+            return None
+        transcript_file = _transcript_path(self._root / "brain" / session_uuid)
+        if not transcript_file:
+            return None
+        project = _load_metadata(self._root).get(session_uuid, {}).get("project", "Workspace")
+        return self._process_session(transcript_file, session_uuid, project, start, end + timedelta(seconds=1), start, end)
 
     def _window_timestamps(self, path: Path, start: datetime, end: datetime) -> list[datetime]:
         result: list[datetime] = []

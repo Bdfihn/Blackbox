@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import logging
 from pathlib import Path
@@ -117,6 +117,14 @@ class ClaudeCodeSource:
 
         coverage = [(start, end)] if end > start else []
         return IngestResult(events=events, coverage=coverage, error=False)
+
+    def rebuild_event(self, session_uuid: str, start: datetime, end: datetime) -> dict | None:
+        if not self._root or not self._root.is_dir():
+            return None
+        path = next((p for p in self._root.rglob(f"{session_uuid}.jsonl") if p.parent.name != "subagents"), None)
+        if not path:
+            return None
+        return self._process_session(path, start, end + timedelta(seconds=1), start, end)
 
     def _window_timestamps(self, path: Path, start: datetime, end: datetime) -> list[datetime]:
         result: list[datetime] = []

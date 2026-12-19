@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timedelta
+import json
 import logging
 import threading
 
@@ -17,7 +18,7 @@ from .sources import (
     IPhoneSocialSource,
     find_backup,
 )
-from .tz import UTC, logical_day_bounds, logical_day_for_dt
+from .tz import UTC, format_utc, logical_day_bounds, logical_day_for_dt, parse_utc
 
 log = logging.getLogger(__name__)
 
@@ -28,11 +29,68 @@ class Pipeline:
         self._llm = llm if llm is not None else OllamaGateway(cfg)
         self._write_lock = threading.Lock()
         self.status: dict[str, dict] = {}
+        self.background_llm = True
+
+    def _background(self):
+        return self._llm if self.background_llm else None
 
     def _summarizer(self):
+        if not self.background_llm:
+            return None
+
         def _fn(transcript: str) -> str:
             return self._llm.summarize_session(transcript)
         return _fn
+
+    def startup_pass(self) -> None:
+        try:
+            self.resummarize_fallbacks()
+            self.run_incremental()
+            self.title_backlog(limit=1000)
+        finally:
+            self.background_llm = False
+
+    def resummarize_fallbacks(self, lookback_days: int = 7) -> int:
+        sources = {s.name: s for s in self._build_sources({"claude_code", "agy"})}
+        conn = connect_rw(self._cfg.db_path)
+        try:
+            rows = conn.execute(
+                "SELECT id, source, start, end, metadata FROM events WHERE kind = 'ai_session' AND start >= ? "
+                "AND json_extract(metadata, '$.summary') LIKE '% session in %messages).'",
+                (format_utc(datetime.now(UTC) - timedelta(days=lookback_days)),),
+            ).fetchall()
+        finally:
+            conn.close()
+
+        updated = 0
+        for row in rows:
+            src = sources.get(row["source"])
+            meta = json.loads(row["metadata"] or "{}")
+            if not src or not meta.get("session_uuid"):
+                continue
+            try:
+                ev = src.rebuild_event(meta["session_uuid"], parse_utc(row["start"]), parse_utc(row["end"]))
+            except Exception as exc:
+                log.warning("resummarize failed for event %s: %s", row["id"], exc)
+                continue
+            if not ev or ev["metadata"]["summary"] == meta.get("summary"):
+                continue
+            with self._write_lock:
+                conn = connect_rw(self._cfg.db_path)
+                try:
+                    with conn:
+                        conn.execute(
+                            "UPDATE events SET metadata = ? WHERE id = ?",
+                            (json.dumps(ev["metadata"], ensure_ascii=False), row["id"]),
+                        )
+                        conn.execute(
+                            "UPDATE fts_search SET body = ? WHERE doc_type = 'event' AND doc_id = ?",
+                            (ev["fts_text"], str(row["id"])),
+                        )
+                finally:
+                    conn.close()
+            updated += 1
+        return updated
 
     def _build_sources(self, only: set[str] | None = None) -> list:
         sources = []
@@ -108,10 +166,10 @@ class Pipeline:
             conn = connect_rw(self._cfg.db_path)
             try:
                 activity_ids = self._rebuild(conn, ordered)
-                if resolve_unseen_identifiers(conn, self._llm, on_batch=lambda: self._rebuild(conn, ordered)):
+                if resolve_unseen_identifiers(conn, self._background(), on_batch=lambda: self._rebuild(conn, ordered)):
                     activity_ids = self._rebuild(conn, ordered)
                 for day_str in ordered:
-                    title_pending_activities(conn, self._llm, day_str=day_str)
+                    title_pending_activities(conn, self._background(), day_str=day_str)
                 with conn:
                     conn.executemany("DELETE FROM stale_days WHERE logical_day = ?", [(d,) for d in ordered])
             finally:
@@ -165,11 +223,11 @@ class Pipeline:
         self.title_backlog()
         return sorted(touched)
 
-    def title_backlog(self) -> int:
+    def title_backlog(self, limit: int = 30) -> int:
         with self._write_lock:
             conn = connect_rw(self._cfg.db_path)
             try:
-                return title_pending_activities(conn, self._llm)
+                return title_pending_activities(conn, self._background(), limit=limit)
             finally:
                 conn.close()
 
@@ -191,7 +249,7 @@ class Pipeline:
 
 
 async def scheduler_loop(runner: Pipeline, cfg: AppConfig, stop_event: asyncio.Event) -> None:
-    await asyncio.to_thread(runner.run_incremental)
+    await asyncio.to_thread(runner.startup_pass)
     pc_sources = {"activitywatch", "git", "claude_code", "agy"}
     iphone_sources = {"iphone_health", "iphone_social"}
     last_pc = datetime.now(UTC)

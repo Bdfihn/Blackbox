@@ -260,3 +260,74 @@ def test_your_time_is_the_window_in_front_and_agent_sessions_never_add_to_it(db_
     title_pending_activities(db_conn, _TitleLLM())
     assert any(c["ai_summaries"] for c in contexts if c["category"] == "coding")
     assert not any(c["ai_summaries"] for c in contexts if c["category"] != "coding")
+
+
+def test_the_model_runs_once_at_startup_and_catches_up_on_what_the_day_left_behind(db_conn, test_config, tmp_path, monkeypatch):
+    import dataclasses
+    import json
+
+    from blackbox.config import SourceConfig
+
+    transcripts = tmp_path / "transcripts" / "C--Users-test-Blackbox"
+    transcripts.mkdir(parents=True)
+    now = datetime.now(UTC).replace(microsecond=0)
+    s, e = now - timedelta(hours=3), now - timedelta(hours=2)
+    (transcripts / "sess1.jsonl").write_text(
+        "\n".join([
+            json.dumps({"type": "user", "timestamp": s.strftime("%Y-%m-%dT%H:%M:%SZ"), "cwd": "C:\\Users\\test\\Blackbox", "message": {"content": "Refactor db"}}),
+            json.dumps({"type": "assistant", "timestamp": e.strftime("%Y-%m-%dT%H:%M:%SZ"), "message": {"content": [{"type": "text", "text": "Done."}]}}),
+        ]),
+        encoding="utf-8",
+    )
+    cfg = dataclasses.replace(test_config, claude_code=SourceConfig(transcripts_root=str(tmp_path / "transcripts")))
+    replace_window(
+        db_conn, "claude_code", s, e + timedelta(seconds=1),
+        [{"start": s, "end": e, "kind": "ai_session", "identifier": "Blackbox",
+          "metadata": {"session_uuid": "sess1", "summary": "Claude Code session in Blackbox (1h, 2 messages)."},
+          "fts_text": "Claude Code Blackbox: fallback"}],
+        [(s, e + timedelta(seconds=1))], cfg.tz, 4,
+    )
+
+    calls: list[str] = []
+
+    class _LLM:
+        def summarize_session(self, transcript):
+            calls.append("summarize")
+            return "Refactored the database layer."
+
+        def classify_identifier(self, *args):
+            calls.append("classify")
+            return {"name": "VS Code", "type": "app", "category": "coding", "confidence": 0.9}
+
+        def title_activity(self, context):
+            calls.append("title")
+            return "Titled"
+
+    pipeline = Pipeline(cfg, llm=_LLM())
+    monkeypatch.setattr(pipeline, "_build_sources", lambda only=None, real=pipeline._build_sources: [
+        src for src in real(only) if src.name in {"claude_code", "agy"}
+    ])
+    pipeline.startup_pass()
+
+    meta = json.loads(db_conn.execute("SELECT metadata FROM events WHERE source = 'claude_code'").fetchone()[0])
+    assert meta["summary"] == "Refactored the database layer."
+    assert db_conn.execute("SELECT body FROM fts_search WHERE doc_type = 'event'").fetchone()[0] == "Claude Code Blackbox: Refactored the database layer."
+    assert "summarize" in calls
+
+    calls.clear()
+    t0 = now - timedelta(hours=1)
+    replace_window(
+        db_conn, "activitywatch", t0, now,
+        [{"start": t0, "end": t0 + timedelta(minutes=20), "kind": "window", "identifier": "Code.exe", "metadata": {"title": "db.py"}}],
+        [(t0, now)], cfg.tz, 4,
+    )
+    (transcripts / "sess2.jsonl").write_text(
+        "\n".join([
+            json.dumps({"type": "user", "timestamp": (now - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ"), "cwd": "C:\\Users\\test\\Blackbox", "message": {"content": "More"}}),
+            json.dumps({"type": "assistant", "timestamp": (now - timedelta(minutes=29)).strftime("%Y-%m-%dT%H:%M:%SZ"), "message": {"content": [{"type": "text", "text": "Ok."}]}}),
+        ]),
+        encoding="utf-8",
+    )
+    pipeline.run_incremental()
+    assert calls == []
+    assert db_conn.execute("SELECT COUNT(*) FROM activities WHERE title_source = 'pending'").fetchone()[0] >= 1
