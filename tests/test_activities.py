@@ -138,6 +138,27 @@ def test_titles_that_failed_while_the_model_was_down_are_retried_on_later_passes
     assert (row["title"], row["title_source"]) == ("Editing db.py", "llm")
 
 
+def test_the_activity_still_in_progress_is_not_titled_until_it_settles(db_conn):
+    from blackbox.activities import title_pending_activities
+    from blackbox.tz import format_utc
+
+    now = datetime.now(UTC)
+    with db_conn:
+        for name, end in [("ongoing", now), ("finished", now - timedelta(hours=1))]:
+            db_conn.execute(
+                "INSERT INTO activities (start, end, logical_day, category, title, title_source) VALUES (?, ?, ?, 'coding', ?, 'pending')",
+                (format_utc(end - timedelta(minutes=30)), format_utc(end), now.date().isoformat(), name),
+            )
+
+    class _LLM:
+        def title_activity(self, context):
+            return "Titled"
+
+    assert title_pending_activities(db_conn, _LLM()) == 1
+    pending = [r[0] for r in db_conn.execute("SELECT title FROM activities WHERE title_source = 'pending'")]
+    assert pending == ["ongoing"]
+
+
 def test_an_activity_keeps_its_id_when_its_day_is_rebuilt(db_conn, test_config):
     tz = test_config.tz
     with db_conn:

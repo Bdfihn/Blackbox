@@ -8,6 +8,7 @@ from .sources.base import SESSION_SUMMARY_PROMPT, compact_transcript
 
 log = logging.getLogger(__name__)
 
+BACKGROUND_KEEP_ALIVE = "1m"
 SUBJECT_TYPES = ("app", "game", "site", "browser", "project", "workout", "contact", "health", "sleep", "other")
 CATEGORIES = (
     "coding",
@@ -59,6 +60,7 @@ class OllamaGateway:
                 {"role": "user", "content": compact_transcript(transcript)},
             ],
             options={"num_ctx": self._cfg.ollama_num_ctx},
+            keep_alive=BACKGROUND_KEEP_ALIVE,
         )
         return response["message"]["content"].strip()
 
@@ -108,6 +110,7 @@ class OllamaGateway:
                 messages=[{"role": "user", "content": prompt}],
                 format=CLASSIFY_SCHEMA,
                 options={"num_ctx": self._cfg.ollama_num_ctx, "temperature": 0.1},
+                keep_alive=BACKGROUND_KEEP_ALIVE,
             )
             data = json.loads(response["message"]["content"])
             name = str(data.get("name") or "").strip()
@@ -142,6 +145,7 @@ class OllamaGateway:
                 messages=[{"role": "user", "content": prompt}],
                 format=TITLE_SCHEMA,
                 options={"num_ctx": self._cfg.ollama_num_ctx, "temperature": 0.2},
+                keep_alive=BACKGROUND_KEEP_ALIVE,
             )
             content = response["message"]["content"].strip()
             try:

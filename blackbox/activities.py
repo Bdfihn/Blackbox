@@ -478,8 +478,8 @@ def title_pending_activities(conn: sqlite3.Connection, llm, day_str: str | None 
     if llm is None:
         return 0
 
-    where = "WHERE title_source = 'pending'"
-    params: list = []
+    where = "WHERE title_source = 'pending' AND end < ?"
+    params: list = [format_utc(datetime.now(ZoneInfo("UTC")) - timedelta(minutes=15))]
     if day_str:
         where += " AND logical_day = ?"
         params.append(day_str)
