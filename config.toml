@@ -19,7 +19,7 @@ root = "/app/agy"
 poll_interval_seconds = 300
 
 [sources.iphone]
-backup_paths = ["/app/iphone_backup", "/app/iphone_backup2"]
+backup_paths = ["/app/iphone_backup"]
 poll_interval_seconds = 900
 
 [ollama]

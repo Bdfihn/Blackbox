@@ -69,10 +69,7 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
     backup_paths = tuple(
         p for p in (
             iphone_raw.get("backup_paths")
-            or [
-                os.getenv("IPHONE_BACKUP_PATH", "/app/iphone_backup"),
-                os.getenv("IPHONE_BACKUP_PATH2", "/app/iphone_backup2"),
-            ]
+            or [os.getenv("IPHONE_BACKUP_PATH", "/app/iphone_backup")]
         )
         if p
     )
