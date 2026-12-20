@@ -41,7 +41,7 @@ def _seg(time: str, subject: str, title: str, start: float, end: float) -> dict:
 
 def test_asks_about_hour_long_daytime_gaps_until_answered_or_skipped(db_conn, test_config):
     tz = test_config.tz
-    _windows(db_conn, tz, [(15, 15.5), (17, 17.5), (17.8, 18.2), (33.5, 34)])
+    _windows(db_conn, tz, [(15, 15.5), (17, 17.5), (17.8, 18.2), (39, 39.5)])
     _rebuild(db_conn, tz)
     now = _at(40)
 
@@ -61,20 +61,6 @@ def test_asks_about_hour_long_daytime_gaps_until_answered_or_skipped(db_conn, te
 
     save_answer(db_conn, _at(15.5), _at(17), "", [], tz, 4)
     assert open_gaps(db_conn, tz, 4, now) == []
-
-
-def test_overnight_gap_without_sleep_is_asked_from_the_day_boundary(db_conn, test_config):
-    tz = test_config.tz
-    _windows(db_conn, tz, [(30, 31), (33.5, 34), (39, 39.5)])
-    _rebuild(db_conn, tz)
-
-    gaps = open_gaps(db_conn, tz, 4, _at(40))
-    assert [(g["start"], g["end"]) for g in gaps] == [("2026-07-02T10:00:00Z", "2026-07-02T15:00:00Z")]
-
-    db_conn.execute("DELETE FROM activities WHERE start = '2026-07-02T09:30:00Z'")
-    gaps = open_gaps(db_conn, tz, 4, _at(40))
-    assert [(g["start"], g["end"]) for g in gaps] == [("2026-07-02T09:00:00Z", "2026-07-02T15:00:00Z")]
-    assert gaps[0]["start_local"] == "2026-07-02T04:00:00"
 
 
 def test_afk_time_with_the_pc_on_is_still_asked_about(db_conn, test_config):

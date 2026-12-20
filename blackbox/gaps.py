@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from .db import replace_window
 from .subjects import ensure_subject, upsert_alias
-from .tz import format_utc, logical_day_bounds, logical_day_for_dt, parse_utc
+from .tz import format_utc, logical_day_for_dt, parse_utc
 
 GAP_MIN_SECS = 3600.0
 GAP_LOOKBACK = timedelta(hours=48)
@@ -50,23 +50,21 @@ def open_gaps(conn: sqlite3.Connection, tz: ZoneInfo, boundary_hour: int, now: d
     prev_end: datetime | None = None
     for r in rows:
         start, end = parse_utc(r["start"]), parse_utc(r["end"])
-        gap_start = prev_end
-        if prev_end is not None:
-            gap_start = max(prev_end, logical_day_bounds(logical_day_for_dt(start, tz, boundary_hour), tz, boundary_hour)[0])
         if (
-            gap_start is not None
+            prev_end is not None
             and start >= since
-            and (start - gap_start).total_seconds() >= GAP_MIN_SECS
-            and not any(s < start and e > gap_start for s, e in answered)
+            and (start - prev_end).total_seconds() >= GAP_MIN_SECS
+            and logical_day_for_dt(prev_end, tz, boundary_hour) == logical_day_for_dt(start, tz, boundary_hour)
+            and not any(s < start and e > prev_end for s, e in answered)
         ):
             draft = next(
-                (d for d in drafts if parse_utc(d["start"]) < start and parse_utc(d["end"]) > gap_start),
+                (d for d in drafts if parse_utc(d["start"]) < start and parse_utc(d["end"]) > prev_end),
                 None,
             )
             gaps.append({
-                "start": format_utc(gap_start),
+                "start": format_utc(prev_end),
                 "end": format_utc(start),
-                "start_local": _local(gap_start, tz),
+                "start_local": _local(prev_end, tz),
                 "end_local": _local(start, tz),
                 "text": _meta(draft).get("text", "") if draft else "",
             })
