@@ -1,6 +1,7 @@
 import * as Plot from "@observablehq/plot";
 import {
   CATEGORY_COLORS,
+  formatClock,
   formatDayLabel,
   formatDuration,
   formatOffsetTick,
@@ -198,8 +199,8 @@ export function renderTimelinePlot(
       opts.tooltipEl.style.display = "block";
       opts.tooltipEl.style.left = `${ev.clientX + 12}px`;
       opts.tooltipEl.style.top = `${ev.clientY + 12}px`;
-      const tStart = item.startLocal.slice(11, 16);
-      const tEnd = item.endLocal.slice(11, 16);
+      const tStart = formatClock(item.startLocal);
+      const tEnd = formatClock(item.endLocal);
       opts.tooltipEl.innerHTML =
         `<strong>${escapeHtml(item.subject)}</strong> <span style="color:#8b92a1">(${escapeHtml(item.category)})</span><br>` +
         `<div>${tStart}–${tEnd} · ${formatDuration(item.focusedSecs)}</div>` +

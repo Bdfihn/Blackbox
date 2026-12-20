@@ -1,5 +1,5 @@
 import { fetchHealth, fetchSettings, saveSettings } from "../api";
-import { escapeHtml, formatRangeLabel } from "../format";
+import { escapeHtml, formatHour, formatRangeLabel } from "../format";
 import type { SettingsInfo, SourceStatus } from "../types";
 
 const MODEL_ROLES: Array<[string, string]> = [
@@ -17,10 +17,6 @@ const SOURCE_NAMES: Record<string, string> = {
   iphone_health: "iPhone Health",
   iphone_social: "iPhone Messages",
 };
-
-function hourLabel(h: number): string {
-  return `${String(h).padStart(2, "0")}:00`;
-}
 
 function ago(iso: string | null): string {
   if (!iso) return "—";
@@ -67,7 +63,7 @@ export async function mountSettings(root: HTMLElement): Promise<void> {
         <label class="setting-row">
           <span>Day starts at</span>
           <select data-boundary>
-            ${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === info.day_boundary_hour ? "selected" : ""}>${hourLabel(h)}</option>`).join("")}
+            ${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === info.day_boundary_hour ? "selected" : ""}>${formatHour(h)}</option>`).join("")}
           </select>
         </label>
       </div>
@@ -127,7 +123,7 @@ export async function mountSettings(root: HTMLElement): Promise<void> {
     const patch = pending();
     if (
       patch.day_boundary_hour != null &&
-      !confirm(`Start days at ${hourLabel(patch.day_boundary_hour)}? All history is regrouped into new days and activities are rebuilt.`)
+      !confirm(`Start days at ${formatHour(patch.day_boundary_hour)}? All history is regrouped into new days and activities are rebuilt.`)
     ) {
       return;
     }

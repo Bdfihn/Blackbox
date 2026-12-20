@@ -6,7 +6,7 @@ import {
   updateActivityTitle,
   updateSubject,
 } from "../api";
-import { CATEGORIES, CATEGORY_COLORS, SUBJECT_TYPES, escapeHtml, formatDuration } from "../format";
+import { CATEGORIES, CATEGORY_COLORS, SUBJECT_TYPES, escapeHtml, formatClock, formatDuration } from "../format";
 import type { ActivityDetail, EventRow, SubjectDetail, SubjectSummary } from "../types";
 
 export interface DrawerRange {
@@ -75,10 +75,6 @@ function wireToggles(drawer: HTMLElement): void {
 
 function dot(category: string): string {
   return `<span class="legend-dot" style="background:${CATEGORY_COLORS[category] ?? CATEGORY_COLORS.other}"></span>`;
-}
-
-function clock(local: string): string {
-  return local.slice(11, 16);
 }
 
 function isBodyReading(ev: EventRow): boolean {
@@ -269,19 +265,19 @@ export async function openActivityDrawer(
   const meanwhile = [
     ...[...sessions.values()].map((s) => ({
       at: s.start,
-      time: `${clock(s.start)}–${clock(s.end)}`,
+      time: `${formatClock(s.start)}–${formatClock(s.end)}`,
       label: `${AGENT_NAMES[s.source] ?? s.source} worked on ${s.subject}`,
       detail: s.detail,
     })),
     ...events
       .filter((ev) => ev.kind === "commit")
-      .map((ev) => ({ at: ev.start_local, time: clock(ev.start_local), label: `Commit to ${ev.subject}`, detail: eventDetail(ev) })),
+      .map((ev) => ({ at: ev.start_local, time: formatClock(ev.start_local), label: `Commit to ${ev.subject}`, detail: eventDetail(ev) })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
   drawer.innerHTML = `
     ${header(
       escapeHtml(detail.title),
-      `${detail.logical_day} · ${clock(detail.start_local)}–${clock(detail.end_local)} · ${formatDuration(detail.focused_secs)}`,
+      `${detail.logical_day} · ${formatClock(detail.start_local)}–${formatClock(detail.end_local)} · ${formatDuration(detail.focused_secs)}`,
       `<button class="btn" data-rename>Rename</button>`
     )}
     <div class="drawer-row" data-rename-row hidden>
@@ -315,7 +311,7 @@ export async function openActivityDrawer(
           .map(
             (r) => `
           <div class="run">
-            <span class="run-time">${clock(r.start)}${r.secs >= 60 ? `–${clock(r.end)}` : ""}</span>
+            <span class="run-time">${formatClock(r.start)}${r.secs >= 60 ? `–${formatClock(r.end)}` : ""}</span>
             <span class="run-main">
               <span>${escapeHtml(r.subject)}</span>
               ${r.detail ? `<span class="run-detail">${escapeHtml(r.detail.slice(0, 140))}</span>` : ""}
@@ -448,7 +444,7 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
                 .map(
                   (a) => `
           <button class="run run-link" data-activity="${a.id}" ${isBrief(a) ? `data-group="brief" hidden` : ""}>
-            <span class="run-time">${a.logical_day.slice(5)} ${clock(a.start_local)}</span>
+            <span class="run-time">${a.logical_day.slice(5)} ${formatClock(a.start_local)}</span>
             <span class="run-main"><span>${escapeHtml(a.title)}</span>${
                     a.role === "side" ? `<span class="run-detail">during ${escapeHtml(a.main_subject)}</span>` : ""
                   }</span>

@@ -62,9 +62,18 @@ export function toHourOffset(localIso: string, boundaryHour = 4): number {
   return h;
 }
 
+export function formatHour(hour: number): string {
+  const h = ((hour % 24) + 24) % 24;
+  return `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
+}
+
+export function formatClock(localIso: string): string {
+  const h = Number(localIso.slice(11, 13));
+  return `${h % 12 || 12}:${localIso.slice(14, 16)} ${h < 12 ? "AM" : "PM"}`;
+}
+
 export function formatOffsetTick(offsetHours: number, boundaryHour = 4): string {
-  const total = (Math.round(offsetHours) + boundaryHour) % 24;
-  return `${String(total).padStart(2, "0")}:00`;
+  return formatHour(Math.round(offsetHours) + boundaryHour);
 }
 
 export function addDays(isoDate: string, delta: number): string {

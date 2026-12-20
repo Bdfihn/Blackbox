@@ -1,5 +1,5 @@
 import * as Plot from "@observablehq/plot";
-import { formatDayLabel, formatDuration } from "../format";
+import { formatClock, formatDayLabel, formatDuration, formatHour } from "../format";
 import type { DayRow, SleepStageRow } from "../types";
 
 const STAGES = ["Awake", "REM", "Core", "Deep"] as const;
@@ -38,8 +38,7 @@ function hoursSinceNoon(night: string, local: string): number {
 }
 
 function clockTick(x: number): string {
-  const h = (((Math.round(x) + 12) % 24) + 24) % 24;
-  return `${String(h).padStart(2, "0")}:00`;
+  return formatHour(Math.round(x) + 12);
 }
 
 function toSegments(rows: SleepStageRow[]): Segment[] {
@@ -51,8 +50,8 @@ function toSegments(rows: SleepStageRow[]): Segment[] {
       level: STAGES.length - 1 - STAGES.indexOf(stage),
       x1: hoursSinceNoon(r.logical_day, r.start_local),
       x2: hoursSinceNoon(r.logical_day, r.end_local),
-      startLocal: r.start_local.slice(11, 16),
-      endLocal: r.end_local.slice(11, 16),
+      startLocal: formatClock(r.start_local),
+      endLocal: formatClock(r.end_local),
       secs: r.duration_secs,
     };
   });
