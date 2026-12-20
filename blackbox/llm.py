@@ -10,6 +10,7 @@ from .sources.base import SESSION_SUMMARY_PROMPT, compact_transcript
 log = logging.getLogger(__name__)
 
 BACKGROUND_KEEP_ALIVE = "1m"
+EXTRACT_MAX_TOKENS = 1024
 SUBJECT_TYPES = ("app", "game", "site", "browser", "project", "workout", "activity", "contact", "health", "sleep", "other")
 CATEGORIES = (
     "coding",
@@ -213,7 +214,8 @@ class OllamaGateway:
                 model=self._cfg.models.title,
                 messages=[{"role": "user", "content": prompt}],
                 format=schema,
-                options={"num_ctx": self._cfg.ollama_num_ctx, "temperature": 0.2},
+                options={"num_ctx": self._cfg.ollama_num_ctx, "temperature": 0.2, "num_predict": EXTRACT_MAX_TOKENS},
+                think=False,
             )
             items = json.loads(response["message"]["content"]).get("events") or []
         except Exception as exc:
