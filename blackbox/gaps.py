@@ -112,7 +112,7 @@ def place_segments(segments: list[dict], start: datetime, end: datetime, tz: Zon
     last = start
     for i, seg in enumerate(segments[1:], start=1):
         pinned = resolve_clock(seg.get("time", ""), start, end, tz)
-        if pinned and last < pinned < end:
+        if pinned and last < pinned and (pinned - start).total_seconds() >= 60 and (end - pinned).total_seconds() >= 60:
             pins[i] = pinned
             last = pinned
     weights = [max(5, int(seg.get("minutes") or DEFAULT_MINUTES)) for seg in segments]

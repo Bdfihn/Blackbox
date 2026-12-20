@@ -100,6 +100,15 @@ def test_draft_times_use_what_was_said_and_split_the_rest_by_rough_length(test_c
     assert placed[-1]["end"] == "2026-07-01T19:00:00Z"
     assert all(a["end"] == b["start"] for a, b in zip(placed, placed[1:]))
 
+    copied_end = place_segments(
+        [
+            {"subject": "Cooking", "title": "Chuck roast", "minutes": 45, "time": "10:30 AM"},
+            {"subject": "Personal care", "title": "Showered", "minutes": 20, "time": "2:00 PM"},
+        ],
+        start, end + timedelta(seconds=52), tz,
+    )
+    assert [p["time"] for p in copied_end] == ["10:30", "12:55"]
+
 
 def test_answer_becomes_activities_with_reusable_subjects(db_conn, test_config):
     tz = test_config.tz

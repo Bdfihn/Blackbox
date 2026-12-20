@@ -180,7 +180,7 @@ class OllamaGateway:
             "and no details they did not give. Sentence case: capitalize only the first word and names. "
             "Never put times or durations in the title.\n"
             "- minutes: a rough guess of how long this usually takes\n"
-            "- time: the clock time they said this specific thing started, copied from their words, or empty if they did not say one"
+            "- time: the clock time they said this specific thing started, copied from their words, or empty if they did not say one. Never use the away start or end time here."
         )
         schema = {
             "type": "object",
