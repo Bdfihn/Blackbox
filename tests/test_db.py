@@ -66,3 +66,22 @@ def test_v_days_null_when_uncovered_and_zero_when_covered(db_conn, test_config):
     assert row["sleep_secs"] is None
     assert row["commits"] is None
     assert row["steps"] is None
+
+
+def test_a_night_crossing_the_day_boundary_counts_once_on_the_night_it_started(db_conn, test_config):
+    from datetime import timedelta
+    from blackbox.activities import rebuild_day_activities
+
+    tz = test_config.tz
+    bed = datetime(2026, 7, 2, 7, 0, tzinfo=UTC)
+    stages = [("core", 2), ("deep", 2), ("rem", 2)]
+    events, t = [], bed
+    for stage, hours in stages:
+        events.append({"start": t, "end": t + timedelta(hours=hours), "kind": "sleep", "identifier": "apple_health_sleep", "metadata": {"stage": stage}})
+        t += timedelta(hours=hours)
+    replace_window(db_conn, "iphone_health", bed - timedelta(hours=12), t + timedelta(hours=2), events, [(bed - timedelta(hours=12), t + timedelta(hours=2))], tz, 4)
+    for day in ("2026-07-01", "2026-07-02"):
+        rebuild_day_activities(db_conn, day, tz, 4)
+
+    nights = {r["logical_day"]: r["sleep_secs"] for r in db_conn.execute("SELECT logical_day, sleep_secs FROM v_days WHERE logical_day IN ('2026-07-01', '2026-07-02')")}
+    assert nights == {"2026-07-01": 6 * 3600, "2026-07-02": 0}

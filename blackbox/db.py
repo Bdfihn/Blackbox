@@ -236,20 +236,16 @@ ev AS (
         SUM(CASE WHEN source = 'iphone_health' AND kind = 'workout' THEN 1 ELSE 0 END) AS workouts,
         SUM(CASE WHEN source = 'iphone_social' AND kind = 'message' THEN 1 ELSE 0 END) AS messages,
         SUM(CASE WHEN source = 'iphone_social' AND kind = 'call' THEN 1 ELSE 0 END) AS calls,
-        SUM(CASE WHEN source = 'iphone_social' AND kind = 'email' THEN 1 ELSE 0 END) AS emails,
-        SUM(CASE WHEN source = 'iphone_health' AND kind = 'sleep' THEN duration_secs ELSE 0 END) AS raw_sleep_secs,
-        SUM(CASE WHEN source = 'iphone_health' AND kind = 'sleep' AND json_extract(metadata, '$.stage') = 'deep' THEN duration_secs ELSE 0 END) AS raw_deep_secs,
-        SUM(CASE WHEN source = 'iphone_health' AND kind = 'sleep' AND json_extract(metadata, '$.stage') = 'rem' THEN duration_secs ELSE 0 END) AS raw_rem_secs,
-        SUM(CASE WHEN source = 'iphone_health' AND kind = 'sleep' AND json_extract(metadata, '$.stage') = 'core' THEN duration_secs ELSE 0 END) AS raw_core_secs
+        SUM(CASE WHEN source = 'iphone_social' AND kind = 'email' THEN 1 ELSE 0 END) AS emails
     FROM {events}
     GROUP BY logical_day
 )
 SELECT
     d.logical_day,
-    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_secs, ev.raw_sleep_secs, 0) ELSE NULL END AS sleep_secs,
-    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_deep_secs, ev.raw_deep_secs, 0) ELSE NULL END AS sleep_deep_secs,
-    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_rem_secs, ev.raw_rem_secs, 0) ELSE NULL END AS sleep_rem_secs,
-    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_core_secs, ev.raw_core_secs, 0) ELSE NULL END AS sleep_core_secs,
+    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_secs, 0) ELSE NULL END AS sleep_secs,
+    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_deep_secs, 0) ELSE NULL END AS sleep_deep_secs,
+    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_rem_secs, 0) ELSE NULL END AS sleep_rem_secs,
+    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_core_secs, 0) ELSE NULL END AS sleep_core_secs,
     ss.sleep_start_local,
     ss.sleep_end_local,
     CASE WHEN COALESCE(cov.aw_covered_hours, 0) > 0 THEN COALESCE(ev.aw_active_secs, 0) ELSE NULL END AS active_secs,
