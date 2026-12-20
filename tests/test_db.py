@@ -68,20 +68,46 @@ def test_v_days_null_when_uncovered_and_zero_when_covered(db_conn, test_config):
     assert row["steps"] is None
 
 
-def test_a_night_crossing_the_day_boundary_counts_once_on_the_night_it_started(db_conn, test_config):
+def _nightly_sleep(db_conn, test_config, chunks, covered_until):
     from datetime import timedelta
     from blackbox.activities import rebuild_day_activities
 
-    tz = test_config.tz
-    bed = datetime(2026, 7, 2, 7, 0, tzinfo=UTC)
-    stages = [("core", 2), ("deep", 2), ("rem", 2)]
-    events, t = [], bed
-    for stage, hours in stages:
-        events.append({"start": t, "end": t + timedelta(hours=hours), "kind": "sleep", "identifier": "apple_health_sleep", "metadata": {"stage": stage}})
-        t += timedelta(hours=hours)
-    replace_window(db_conn, "iphone_health", bed - timedelta(hours=12), t + timedelta(hours=2), events, [(bed - timedelta(hours=12), t + timedelta(hours=2))], tz, 4)
-    for day in ("2026-07-01", "2026-07-02"):
-        rebuild_day_activities(db_conn, day, tz, 4)
+    events = [
+        {"start": s, "end": s + timedelta(hours=h), "kind": "sleep", "identifier": "apple_health_sleep", "metadata": {"stage": "core"}}
+        for s, h in chunks
+    ]
+    cov_start = chunks[0][0] - timedelta(hours=12)
+    replace_window(db_conn, "iphone_health", cov_start, covered_until, events, [(cov_start, covered_until)], test_config.tz, 4)
+    for day in ("2026-07-01", "2026-07-02", "2026-07-03"):
+        rebuild_day_activities(db_conn, day, test_config.tz, 4)
 
-    nights = {r["logical_day"]: r["sleep_secs"] for r in db_conn.execute("SELECT logical_day, sleep_secs FROM v_days WHERE logical_day IN ('2026-07-01', '2026-07-02')")}
-    assert nights == {"2026-07-01": 6 * 3600, "2026-07-02": 0}
+
+def _sleep_by_day(db_conn, ranged_end=None):
+    from blackbox.db import days_select
+
+    if ranged_end:
+        params = {"start": "2026-07-01", "end": ranged_end, "lo": "2026-06-30", "hi": "2026-07-05"}
+        rows = db_conn.execute(f"SELECT logical_day, sleep_secs FROM ({days_select(ranged=True)})", params)
+    else:
+        rows = db_conn.execute("SELECT logical_day, sleep_secs FROM v_days")
+    return {r["logical_day"]: r["sleep_secs"] for r in rows}
+
+
+def test_a_night_counts_once_on_the_day_it_ends_including_going_back_to_sleep(db_conn, test_config):
+    _nightly_sleep(
+        db_conn, test_config,
+        [(datetime(2026, 7, 2, 7, 0, tzinfo=UTC), 4), (datetime(2026, 7, 2, 13, 0, tzinfo=UTC), 2)],
+        covered_until=datetime(2026, 7, 3, 12, 0, tzinfo=UTC),
+    )
+    assert _sleep_by_day(db_conn) == {"2026-07-01": 6 * 3600, "2026-07-02": 0, "2026-07-03": None}
+    assert db_conn.execute("SELECT COUNT(*) FROM activities WHERE category = 'sleep'").fetchone()[0] == 1
+
+
+def test_a_days_sleep_is_unknown_until_phone_data_reaches_past_the_end_of_the_day(db_conn, test_config):
+    _nightly_sleep(
+        db_conn, test_config,
+        [(datetime(2026, 7, 2, 7, 0, tzinfo=UTC), 6)],
+        covered_until=datetime(2026, 7, 2, 18, 0, tzinfo=UTC),
+    )
+    assert _sleep_by_day(db_conn) == {"2026-07-01": 6 * 3600, "2026-07-02": None}
+    assert _sleep_by_day(db_conn, ranged_end="2026-07-01") == {"2026-07-01": 6 * 3600}

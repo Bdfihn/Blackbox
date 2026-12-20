@@ -9,7 +9,7 @@ from .tz import format_utc, logical_day_bounds, parse_utc
 
 GAP_BREAK_SECS = 900.0
 BRIEF_INTERRUPTION_SECS = 300.0
-SLEEP_GAP_SECS = 1800.0
+SLEEP_GAP_SECS = 3 * 3600.0
 SLEEP_LOOKAHEAD_HOURS = 12
 
 

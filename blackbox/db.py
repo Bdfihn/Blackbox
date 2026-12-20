@@ -179,8 +179,10 @@ def days_select(ranged: bool = False) -> str:
         events = f"(SELECT * FROM v_events WHERE start >= :lo AND start < :hi AND {in_range})"
         activities = f"(SELECT * FROM activities WHERE {in_range})"
         sleep = f"(SELECT * FROM v_activities WHERE {in_range})"
+        next_coverage = "(SELECT * FROM v_coverage WHERE logical_day BETWEEN date(:start, '+1 day') AND date(:end, '+1 day'))"
     else:
         coverage, events, activities, sleep = "v_coverage", "v_events", "activities", "v_activities"
+        next_coverage = "v_coverage"
     return f"""
 WITH all_days AS (
     SELECT logical_day FROM {coverage}
@@ -200,6 +202,9 @@ cov AS (
         SUM(CASE WHEN source = 'iphone_social' THEN covered_hours ELSE 0 END) AS iphone_social_covered_hours
     FROM {coverage}
     GROUP BY logical_day
+),
+health_next AS (
+    SELECT DISTINCT logical_day FROM {next_coverage} WHERE source = 'iphone_health' AND covered_hours > 0
 ),
 sleep_seg AS (
     SELECT
@@ -242,10 +247,10 @@ ev AS (
 )
 SELECT
     d.logical_day,
-    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_secs, 0) ELSE NULL END AS sleep_secs,
-    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_deep_secs, 0) ELSE NULL END AS sleep_deep_secs,
-    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_rem_secs, 0) ELSE NULL END AS sleep_rem_secs,
-    CASE WHEN COALESCE(cov.iphone_health_covered_hours, 0) > 0 THEN COALESCE(ss.sleep_core_secs, 0) ELSE NULL END AS sleep_core_secs,
+    CASE WHEN hn.logical_day IS NOT NULL THEN COALESCE(ss.sleep_secs, 0) ELSE NULL END AS sleep_secs,
+    CASE WHEN hn.logical_day IS NOT NULL THEN COALESCE(ss.sleep_deep_secs, 0) ELSE NULL END AS sleep_deep_secs,
+    CASE WHEN hn.logical_day IS NOT NULL THEN COALESCE(ss.sleep_rem_secs, 0) ELSE NULL END AS sleep_rem_secs,
+    CASE WHEN hn.logical_day IS NOT NULL THEN COALESCE(ss.sleep_core_secs, 0) ELSE NULL END AS sleep_core_secs,
     ss.sleep_start_local,
     ss.sleep_end_local,
     CASE WHEN COALESCE(cov.aw_covered_hours, 0) > 0 THEN COALESCE(ev.aw_active_secs, 0) ELSE NULL END AS active_secs,
@@ -276,6 +281,7 @@ SELECT
     ROUND(COALESCE(cov.iphone_social_covered_hours, 0), 2) AS iphone_social_covered_hours
 FROM all_days d
 LEFT JOIN cov ON cov.logical_day = d.logical_day
+LEFT JOIN health_next hn ON hn.logical_day = date(d.logical_day, '+1 day')
 LEFT JOIN sleep_seg ss ON ss.logical_day = d.logical_day
 LEFT JOIN ev ON ev.logical_day = d.logical_day
 """

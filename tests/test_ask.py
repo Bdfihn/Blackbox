@@ -63,7 +63,7 @@ def test_run_sql_correlate_and_fts(db_conn, test_config):
         lag=0,
     )
     assert corr["ok"] is True
-    assert corr["stats"]["n"] == 10
+    assert corr["stats"]["n"] == 9
     assert corr["chart"]["type"] == "scatter"
 
     fts = search_text_tool(test_config.db_path, "Blackbox")
