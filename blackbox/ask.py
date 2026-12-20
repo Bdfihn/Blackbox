@@ -51,7 +51,7 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
    Sources: activitywatch (kind='window'), git (kind='commit'), claude_code/agy (kind='ai_session'),
    iphone_health (kind in 'sleep','sleep_awake','sleep_in_bed','steps','heart_rate','resting_hr','hrv','walking_hr','vo2_max','exercise_min','daylight_min','workout'),
    iphone_social (kind in 'message','call','email'; identifier is the person or group conversation; metadata has app, direction 'in'/'out', person, and subject_line for email).
-   note (kind='note'): what the user wrote they did while away from the PC; subject is a short title, category was picked from their words, metadata has text (their own words). kind='note_skipped' rows are questions the user dismissed, not time.
+   note (kind='note'): something the user said they did while away from the PC; subject is the generic activity (subject_type 'activity', like Driving or Cooking), metadata has title (what specifically happened) and text (their own words for the whole time away). kind='note_skipped' rows are questions the user dismissed and kind='note_draft' rows are unsaved answers; neither is time.
    Use json_extract(metadata, '$.title') for window titles, '$.message' for commits, '$.summary' for AI sessions.
 
 3. v_activities(

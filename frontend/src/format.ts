@@ -34,6 +34,7 @@ export const SUBJECT_TYPES = [
   "browser",
   "project",
   "workout",
+  "activity",
   "contact",
   "health",
   "sleep",

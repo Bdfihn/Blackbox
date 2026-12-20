@@ -1,8 +1,15 @@
-import { answerGap, fetchGaps } from "../api";
-import { escapeHtml, formatClock, formatDuration } from "../format";
-import type { Gap } from "../types";
+import { answerGap, draftGap, fetchGaps } from "../api";
+import { CATEGORY_COLORS, escapeHtml, formatClock, formatDuration } from "../format";
+import type { Gap, GapSegment } from "../types";
 
 const POLL_MS = 60_000;
+
+interface CardState {
+  text: string;
+  segments: GapSegment[] | null;
+  busy: boolean;
+  error: string;
+}
 
 function gapKey(gap: Gap): string {
   return `${gap.start}|${gap.end}`;
@@ -10,7 +17,7 @@ function gapKey(gap: Gap): string {
 
 export class GapPrompts {
   private gaps: Gap[] = [];
-  private seen = new Set<string>();
+  private state = new Map<string, CardState>();
   private first = true;
   private rendered = "";
   private onAnswered: () => void;
@@ -30,8 +37,8 @@ export class GapPrompts {
     } catch {
       return;
     }
-    const fresh = this.gaps.filter((g) => !this.seen.has(gapKey(g)));
-    fresh.forEach((g) => this.seen.add(gapKey(g)));
+    const fresh = this.gaps.filter((g) => !this.state.has(gapKey(g)));
+    fresh.forEach((g) => this.state.set(gapKey(g), { text: g.text, segments: null, busy: false, error: "" }));
     if (fresh.length && !this.first) this.notify(fresh[fresh.length - 1]);
     this.first = false;
     if (this.gaps.map(gapKey).join() !== this.rendered) this.render();
@@ -58,52 +65,117 @@ export class GapPrompts {
     const root = this.root();
     if (!root) return;
     this.rendered = this.gaps.map(gapKey).join();
-    const drafts = new Map<string, string>();
-    root.querySelectorAll<HTMLElement>("[data-gap]").forEach((card) => {
-      const value = (card.querySelector("textarea") as HTMLTextAreaElement).value;
-      if (value) drafts.set(card.dataset.gap as string, value);
-    });
-    root.innerHTML = this.gaps
-      .map((g) => {
-        const secs = (Date.parse(g.end) - Date.parse(g.start)) / 1000;
-        return `
-          <div class="card gap-card" data-gap="${escapeHtml(gapKey(g))}">
-            <div class="card-header">
-              <div class="card-title">Away ${formatClock(g.start_local)} – ${formatClock(g.end_local)}</div>
-              <div class="card-sub">${formatDuration(secs)}</div>
-            </div>
-            <textarea rows="2" placeholder="What did you do?">${escapeHtml(drafts.get(gapKey(g)) ?? "")}</textarea>
-            <div class="gap-actions">
-              <button class="btn" data-skip>Skip</button>
-              <button class="btn primary" data-save>Save</button>
-            </div>
-          </div>`;
-      })
-      .join("");
-    root.querySelectorAll<HTMLElement>("[data-gap]").forEach((card) => {
-      const gap = this.gaps.find((g) => gapKey(g) === card.dataset.gap) as Gap;
-      const input = card.querySelector("textarea") as HTMLTextAreaElement;
-      const submit = (text: string) => void this.submit(card, gap, text);
-      card.querySelector("[data-save]")?.addEventListener("click", () => {
-        if (input.value.trim()) submit(input.value);
-      });
-      card.querySelector("[data-skip]")?.addEventListener("click", () => submit(""));
-      input.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey) && input.value.trim()) submit(input.value);
-      });
-    });
+    root.innerHTML = this.gaps.map((g) => this.cardHtml(g)).join("");
+    root.querySelectorAll<HTMLElement>("[data-gap]").forEach((card) => this.wire(card));
   }
 
-  private async submit(card: HTMLElement, gap: Gap, text: string): Promise<void> {
+  private renderCard(key: string): void {
+    const card = this.root()?.querySelector<HTMLElement>(`[data-gap="${CSS.escape(key)}"]`);
+    const gap = this.gaps.find((g) => gapKey(g) === key);
+    if (!card || !gap) return;
+    card.outerHTML = this.cardHtml(gap);
+    const next = this.root()?.querySelector<HTMLElement>(`[data-gap="${CSS.escape(key)}"]`);
+    if (next) this.wire(next);
+  }
+
+  private cardHtml(g: Gap): string {
+    const st = this.state.get(gapKey(g)) as CardState;
+    const secs = (Date.parse(g.end) - Date.parse(g.start)) / 1000;
+    const dis = st.busy ? " disabled" : "";
+    const body = st.segments
+      ? `<div class="gap-rows">${st.segments
+          .map(
+            (s, i) => `
+              <div class="gap-row" data-row="${i}">
+                <input type="time" data-time value="${s.time}"${i === 0 ? " disabled" : dis}>
+                <input type="text" data-title value="${escapeHtml(s.title)}"${dis}>
+                <span class="gap-subject"><span class="legend-dot" style="background:${CATEGORY_COLORS[s.category] ?? CATEGORY_COLORS.other}"></span>${escapeHtml(s.subject)}</span>
+                <button class="icon-btn" data-remove aria-label="Remove"${dis}>×</button>
+              </div>`
+          )
+          .join("")}</div>`
+      : `<textarea rows="2" placeholder="What did you do?"${dis}>${escapeHtml(st.text)}</textarea>`;
+    const actions = st.segments
+      ? `<button class="btn" data-back${dis}>Back</button><button class="btn primary" data-save${dis}>Save</button>`
+      : `<button class="btn" data-skip${dis}>Skip</button><button class="btn primary" data-next${dis}>${st.busy ? "Reading…" : "Next"}</button>`;
+    return `
+      <div class="card gap-card" data-gap="${escapeHtml(gapKey(g))}">
+        <div class="card-header">
+          <div class="card-title">Away ${formatClock(g.start_local)} – ${formatClock(g.end_local)}</div>
+          <div class="card-sub">${formatDuration(secs)}</div>
+        </div>
+        ${body}
+        ${st.error ? `<div class="gap-error">${escapeHtml(st.error)}</div>` : ""}
+        <div class="gap-actions">${actions}</div>
+      </div>`;
+  }
+
+  private wire(card: HTMLElement): void {
+    const key = card.dataset.gap as string;
+    const gap = this.gaps.find((g) => gapKey(g) === key) as Gap;
+    const st = this.state.get(key) as CardState;
+    const input = card.querySelector("textarea");
+    input?.addEventListener("input", () => (st.text = input.value));
+    input?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) void this.draft(gap);
+    });
+    card.querySelectorAll<HTMLElement>("[data-row]").forEach((row) => {
+      const seg = (st.segments as GapSegment[])[Number(row.dataset.row)];
+      const time = row.querySelector("[data-time]") as HTMLInputElement;
+      const title = row.querySelector("[data-title]") as HTMLInputElement;
+      time.addEventListener("input", () => (seg.time = time.value));
+      title.addEventListener("input", () => (seg.title = title.value));
+      row.querySelector("[data-remove]")?.addEventListener("click", () => {
+        const rest = (st.segments as GapSegment[]).filter((s) => s !== seg);
+        st.segments = rest.length ? rest : null;
+        st.error = "";
+        this.renderCard(key);
+      });
+    });
+    card.querySelector("[data-next]")?.addEventListener("click", () => void this.draft(gap));
+    card.querySelector("[data-skip]")?.addEventListener("click", () => void this.save(gap, []));
+    card.querySelector("[data-back]")?.addEventListener("click", () => {
+      st.segments = null;
+      st.error = "";
+      this.renderCard(key);
+    });
+    card.querySelector("[data-save]")?.addEventListener("click", () => void this.save(gap, st.segments as GapSegment[]));
+  }
+
+  private async draft(gap: Gap): Promise<void> {
+    const key = gapKey(gap);
+    const st = this.state.get(key) as CardState;
+    if (!st.text.trim() || st.busy) return;
     if ("Notification" in window && Notification.permission === "default") void Notification.requestPermission();
-    card.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button, textarea").forEach((el) => (el.disabled = true));
+    st.busy = true;
+    st.error = "";
+    this.renderCard(key);
     try {
-      await answerGap(gap, text);
-    } catch {
-      card.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button, textarea").forEach((el) => (el.disabled = false));
+      st.segments = await draftGap(gap, st.text);
+    } catch (err) {
+      st.error = err instanceof Error ? err.message : String(err);
+    }
+    st.busy = false;
+    this.renderCard(key);
+  }
+
+  private async save(gap: Gap, segments: GapSegment[]): Promise<void> {
+    const key = gapKey(gap);
+    const st = this.state.get(key) as CardState;
+    if (st.busy) return;
+    if ("Notification" in window && Notification.permission === "default") void Notification.requestPermission();
+    st.busy = true;
+    st.error = "";
+    this.renderCard(key);
+    try {
+      await answerGap(gap, segments.length ? st.text : "", segments);
+    } catch (err) {
+      st.busy = false;
+      st.error = err instanceof Error ? err.message : String(err);
+      this.renderCard(key);
       return;
     }
-    this.gaps = this.gaps.filter((g) => gapKey(g) !== gapKey(gap));
+    this.gaps = this.gaps.filter((g) => gapKey(g) !== key);
     this.render();
     this.onAnswered();
   }

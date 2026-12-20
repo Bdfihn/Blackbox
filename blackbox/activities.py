@@ -195,7 +195,7 @@ def _build_note_activities(
     for ev in events:
         if ev["source"] != "note" or ev["kind"] != "note":
             continue
-        title = ev["meta"].get("title") or ev["identifier"]
+        title = ev["meta"].get("title") or ev["subject"]
         for ps, pe in _subtract_intervals(ev["start_dt"], ev["end_dt"], blocked):
             secs = (pe - ps).total_seconds()
             if secs < 60.0:
@@ -204,8 +204,8 @@ def _build_note_activities(
                 "start_dt": ps,
                 "end_dt": pe,
                 "logical_day": day_str,
-                "main_subject_id": None,
-                "main_fallback_name": title,
+                "main_subject_id": ev["subject_id"],
+                "main_fallback_name": ev["subject"],
                 "category": ev["category"],
                 "side_subjects": "[]",
                 "details": json.dumps({"note": True}),

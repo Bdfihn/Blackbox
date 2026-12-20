@@ -18,8 +18,8 @@ from .activities import get_activity_detail
 from .ask import DailySuggestions, stream_ask
 from .config import MODEL_ROLES, AppConfig, load_config, with_overrides
 from .db import connect_ro, connect_rw, days_select, init_db, read_settings, regroup_days, write_settings
-from .gaps import open_gaps, save_note
-from .llm import OllamaGateway
+from .gaps import activity_subjects, open_gaps, place_segments, reviewed_segments, save_answer
+from .llm import NOTE_CATEGORIES, OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
 from .subjects import list_subjects, reassign_alias, subject_detail, update_subject
 from .tz import UTC, logical_day_for_dt, parse_utc
@@ -57,10 +57,24 @@ class AliasUpdate(BaseModel):
     category: str | None = None
 
 
+class GapDraft(BaseModel):
+    start: str
+    end: str
+    text: str
+
+
+class GapSegment(BaseModel):
+    time: str
+    subject: str
+    title: str
+    category: str
+
+
 class GapAnswer(BaseModel):
     start: str
     end: str
     text: str = ""
+    segments: list[GapSegment] = []
 
 
 class SettingsUpdate(BaseModel):
@@ -232,7 +246,7 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
                         FROM v_events
                         WHERE {' AND '.join(ev_clauses)}
                         UNION ALL
-                        SELECT NULL, main_subject, 'note', category, focused_secs
+                        SELECT main_subject_id, main_subject, main_subject_type, category, focused_secs
                         FROM v_activities
                         WHERE {' AND '.join(note_clauses)}
                     )
@@ -400,30 +414,54 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
         finally:
             conn.close()
 
-    @app.post("/api/gaps")
-    async def answer_gap(body: GapAnswer):
+    def _gap_bounds(raw_start: str, raw_end: str) -> tuple[datetime, datetime]:
         try:
-            start, end = parse_utc(body.start), parse_utc(body.end)
+            start, end = parse_utc(raw_start), parse_utc(raw_end)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="Invalid gap times") from exc
         if end <= start:
             raise HTTPException(status_code=400, detail="Gap must end after it starts")
+        return start, end
+
+    @app.post("/api/gaps/draft")
+    async def draft_gap(body: GapDraft):
+        start, end = _gap_bounds(body.start, body.end)
         text = body.text.strip()
-        note = {"title": "", "category": ""}
-        if text:
-            note = await asyncio.to_thread(
-                llm.normalize_note,
-                text,
-                start.astimezone(config.tz).strftime("%a %I:%M %p"),
-                end.astimezone(config.tz).strftime("%a %I:%M %p"),
-            )
+        if not text:
+            raise HTTPException(status_code=400, detail="Say what you did")
+        conn = connect_ro(config.db_path)
+        try:
+            existing = activity_subjects(conn)
+        finally:
+            conn.close()
+        clock = "%a %I:%M %p"
+        segments = await asyncio.to_thread(
+            llm.extract_note, text, start.astimezone(config.tz).strftime(clock), end.astimezone(config.tz).strftime(clock), existing
+        )
+        return {"segments": place_segments(segments, start, end, config.tz)}
+
+    @app.post("/api/gaps")
+    async def answer_gap(body: GapAnswer):
+        start, end = _gap_bounds(body.start, body.end)
+        text = body.text.strip()
+        segments = [s.model_dump() for s in body.segments]
+        for seg in segments:
+            seg["subject"], seg["title"] = seg["subject"].strip(), seg["title"].strip()
+            if not seg["subject"] or not seg["title"] or seg["category"] not in NOTE_CATEGORIES:
+                raise HTTPException(status_code=400, detail="Each entry needs a subject, title, and category")
+        if segments and not text:
+            raise HTTPException(status_code=400, detail="Say what you did")
+        try:
+            placed = reviewed_segments(segments, start, end, config.tz)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         conn = connect_rw(config.db_path)
         try:
-            save_note(conn, start, end, text, note["title"], note["category"], config.tz, config.day_boundary_hour)
+            save_answer(conn, start, end, text, placed, config.tz, config.day_boundary_hour)
         finally:
             conn.close()
         await asyncio.to_thread(pipe.rebuild_stale_activities)
-        return note
+        return {"saved": len(placed)}
 
     suggestions = DailySuggestions()
 

@@ -9,7 +9,7 @@ from .sources.base import SESSION_SUMMARY_PROMPT, compact_transcript
 log = logging.getLogger(__name__)
 
 BACKGROUND_KEEP_ALIVE = "1m"
-SUBJECT_TYPES = ("app", "game", "site", "browser", "project", "workout", "contact", "health", "sleep", "other")
+SUBJECT_TYPES = ("app", "game", "site", "browser", "project", "workout", "activity", "contact", "health", "sleep", "other")
 CATEGORIES = (
     "coding",
     "gaming",
@@ -39,10 +39,21 @@ NOTE_CATEGORIES = ("offline", "health", "productivity", "media", "gaming", "comm
 NOTE_SCHEMA = {
     "type": "object",
     "properties": {
-        "title": {"type": "string"},
-        "category": {"type": "string", "enum": list(NOTE_CATEGORIES)},
+        "events": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "subject": {"type": "string"},
+                    "title": {"type": "string"},
+                    "category": {"type": "string", "enum": list(NOTE_CATEGORIES)},
+                    "time": {"type": "string"},
+                },
+                "required": ["subject", "title", "category", "time"],
+            },
+        },
     },
-    "required": ["title", "category"],
+    "required": ["events"],
 }
 
 TITLE_SCHEMA = {
@@ -169,24 +180,31 @@ class OllamaGateway:
             log.warning("LLM title_activity failed: %s", exc)
             return None
 
-    def normalize_note(self, text: str, start_local: str, end_local: str) -> dict:
-        fallback = {"title": " ".join(text.split())[:60], "category": "offline"}
+    def extract_note(self, text: str, start_clock: str, end_clock: str, existing: list[dict]) -> list[dict]:
         prompt = (
             "Someone was away from their computer and described, in their own words, what they did.\n"
-            f"Away from {start_local} to {end_local}.\n"
+            f"Away from {start_clock} to {end_clock}.\n"
             f"Their words: {text}\n"
-            "Return JSON with:\n"
-            "- title: 2-6 words naming what they did, specific, using their own names for places, people, and events. "
-            "If they did several things, name the main ones joined by commas. Capitalize the first word and proper names. No quotes, times, or filler.\n"
-            "- category:\n"
-            "  offline: time out or at home away from screens: social events, meals, errands, shopping, travel, driving, chores, resting and naps\n"
+            "Split it into the separate things they did, in the order they happened. "
+            "Getting somewhere (driving, transit, walking) is its own entry. Keep the rest of what happened together as one; never invent things they did not say.\n"
+            "For each, return:\n"
+            "- subject: the generic kind of activity in 1-2 words, reusable on any day, like Driving, Cooking, "
+            "Eating out, Socializing, Shopping, Errands, Chores, Exercise, Resting, Helping family, Work, Class. "
+            "Never a specific event, person, or place. If one of their existing activities fits, return its name exactly.\n"
+            f"  Existing activities: {json.dumps(existing, ensure_ascii=False)}\n"
+            "- title: 2-6 words saying specifically what happened, with their own names for people, places, and events. "
+            "Capitalize the first word and proper names. Never put times or durations in the title.\n"
+            "- category, for a new subject:\n"
+            "  offline: time out or at home away from screens: social events, meals, errands, shopping, travel, driving, chores, resting\n"
             "  health: exercise, sports, doctor and dentist visits, therapy\n"
             "  productivity: work, school, classes, studying, job interviews\n"
             "  media: watching TV or movies, reading, concerts\n"
             "  gaming: console or tabletop games\n"
             "  communication: phone or video calls\n"
-            "  other: only when nothing above fits"
+            "  other: only when nothing above fits\n"
+            "- time: the clock time they said this specific thing started, copied from their words, or empty if they did not say one"
         )
+        known = {e["name"].casefold(): e for e in existing}
         try:
             response = self._client.chat(
                 model=self._cfg.models.title,
@@ -194,20 +212,27 @@ class OllamaGateway:
                 format=NOTE_SCHEMA,
                 options={"num_ctx": self._cfg.ollama_num_ctx, "temperature": 0.2},
             )
-            content = response["message"]["content"].strip()
-            try:
-                data = json.loads(content)
-            except json.JSONDecodeError:
-                return {**fallback, "title": content.strip('"').strip("'")[:60] or fallback["title"]}
-            title = str(data.get("title") or "").strip().strip('"').strip("'")[:80]
-            category = str(data.get("category") or "").strip()
-            return {
-                "title": title or fallback["title"],
-                "category": category if category in NOTE_CATEGORIES else "offline",
-            }
+            items = json.loads(response["message"]["content"]).get("events") or []
         except Exception as exc:
-            log.warning("LLM normalize_note failed: %s", exc)
-            return fallback
+            log.warning("LLM extract_note failed: %s", exc)
+            items = []
+        segments = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            subject = " ".join(str(item.get("subject") or "").split()).strip("\"'")[:40]
+            title = " ".join(str(item.get("title") or "").split()).strip("\"'")[:80]
+            if not subject:
+                continue
+            match = known.get(subject.casefold())
+            category = match["category"] if match else str(item.get("category") or "")
+            segments.append({
+                "subject": match["name"] if match else subject[:1].upper() + subject[1:],
+                "title": title or subject,
+                "category": category if category in NOTE_CATEGORIES else "offline",
+                "time": str(item.get("time") or ""),
+            })
+        return segments or [{"subject": "Away", "title": " ".join(text.split())[:60], "category": "offline", "time": ""}]
 
     def suggest_questions(self, context: dict, slots: dict[str, str]) -> dict[str, str] | None:
         schema = {

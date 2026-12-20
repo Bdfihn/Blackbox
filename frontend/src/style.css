@@ -1281,3 +1281,45 @@ select {
   gap: 8px;
   margin-top: 10px;
 }
+
+.gap-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gap-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gap-row input[type="time"] {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 12px;
+  color-scheme: dark;
+}
+
+.gap-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.gap-subject {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.gap-error {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--danger);
+}

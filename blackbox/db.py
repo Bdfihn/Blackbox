@@ -120,7 +120,7 @@ SELECT
     sub.id AS subject_id,
     COALESCE(sub.name, display_name(e.identifier)) AS subject,
     COALESCE(sub.type, 'unknown') AS subject_type,
-    COALESCE(sub.category, CASE WHEN e.source = 'note' THEN json_extract(e.metadata, '$.category') END, 'uncategorized') AS category,
+    COALESCE(sub.category, 'uncategorized') AS category,
     e.metadata
 FROM events e
 LEFT JOIN tz_transitions t ON e.start >= t.utc_start AND e.start < t.utc_end

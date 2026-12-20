@@ -233,4 +233,12 @@ export interface Gap {
   end: string;
   start_local: string;
   end_local: string;
+  text: string;
+}
+
+export interface GapSegment {
+  time: string;
+  subject: string;
+  title: string;
+  category: string;
 }
