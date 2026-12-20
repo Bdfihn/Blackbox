@@ -9,10 +9,12 @@ import { renderTimelinePlot } from "./TimelinePlot";
 
 type Preset = "day" | "week" | "month" | "custom";
 
+const PRESETS: Preset[] = ["day", "week", "month", "custom"];
+
 export class DashboardView {
   private root: HTMLElement;
   private health: HealthInfo;
-  private preset: Preset = "week";
+  private preset: Preset;
   private startDay: string;
   private endDay: string;
   private category = "";
@@ -27,8 +29,21 @@ export class DashboardView {
     this.root = root;
     this.health = health;
     this.tooltipEl = tooltipEl;
-    this.endDay = health.today;
-    this.startDay = addDays(health.today, -6);
+    const saved = localStorage.getItem("dashboard-preset") as Preset;
+    this.preset = PRESETS.includes(saved) ? saved : "day";
+    const [start, end] = (localStorage.getItem("dashboard-custom") ?? "").split("/");
+    if (this.preset === "custom" && start && end) {
+      this.startDay = start;
+      this.endDay = end;
+    } else {
+      if (this.preset === "custom") this.preset = "day";
+      [this.startDay, this.endDay] = this.presetRange(health.today);
+    }
+  }
+
+  private presetRange(anchor: string): [string, string] {
+    const span = this.preset === "month" ? 30 : this.preset === "week" ? 7 : this.preset === "day" ? 1 : 0;
+    return span ? [addDays(anchor, 1 - span), anchor] : [this.startDay, this.endDay];
   }
 
   async mount(): Promise<void> {
@@ -68,17 +83,9 @@ export class DashboardView {
 
   private applyPreset(preset: Preset): void {
     this.preset = preset;
-    const anchor = this.endDay || this.health.today;
-    if (preset === "day") {
-      this.startDay = anchor;
-      this.endDay = anchor;
-    } else if (preset === "week") {
-      this.endDay = anchor;
-      this.startDay = addDays(anchor, -6);
-    } else if (preset === "month") {
-      this.endDay = anchor;
-      this.startDay = addDays(anchor, -29);
-    }
+    localStorage.setItem("dashboard-preset", preset);
+    [this.startDay, this.endDay] = this.presetRange(this.endDay);
+    if (preset === "custom") localStorage.setItem("dashboard-custom", `${this.startDay}/${this.endDay}`);
     this.updateControls();
     void this.load();
   }
@@ -92,6 +99,7 @@ export class DashboardView {
   private setRange(start: string, end: string): void {
     this.startDay = start;
     this.endDay = end;
+    if (this.preset === "custom") localStorage.setItem("dashboard-custom", `${start}/${end}`);
     this.updateControls();
     void this.load();
   }
