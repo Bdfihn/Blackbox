@@ -227,3 +227,10 @@ export interface SettingsInfo {
   available_models: string[];
   sources: SourceStatus[];
 }
+
+export interface Gap {
+  start: string;
+  end: string;
+  start_local: string;
+  end_local: string;
+}

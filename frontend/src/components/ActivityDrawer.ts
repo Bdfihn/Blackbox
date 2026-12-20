@@ -84,7 +84,7 @@ function isBodyReading(ev: EventRow): boolean {
 function eventDetail(ev: EventRow): string {
   try {
     const meta = JSON.parse(ev.metadata || "{}");
-    const text = String(meta.title || meta.message || meta.summary || "").trim();
+    const text = String(meta.text || meta.title || meta.message || meta.summary || "").trim();
     return text && text !== ev.subject ? text : "";
   } catch {
     return "";

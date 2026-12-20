@@ -2,6 +2,7 @@ import "./style.css";
 import { fetchHealth } from "./api";
 import { AskPanel, SPARKLE } from "./components/AskPanel";
 import { DashboardView } from "./components/Dashboard";
+import { GapPrompts } from "./components/GapPrompts";
 import { mountSettings } from "./components/SettingsView";
 import type { HealthInfo } from "./types";
 
@@ -48,7 +49,9 @@ async function bootstrap(): Promise<void> {
   ask.mount();
   document.getElementById("ask-toggle")?.addEventListener("click", () => ask.setOpen(!ask.isOpen()));
 
+  const gaps = new GapPrompts(() => void dash.load());
   await dash.mount();
+  gaps.start();
 
   app.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -57,7 +60,7 @@ async function bootstrap(): Promise<void> {
       if (btn.getAttribute("data-tab") === "settings") {
         void mountSettings(mainView);
       } else {
-        void dash.mount();
+        void dash.mount().then(() => gaps.render());
       }
     });
   });

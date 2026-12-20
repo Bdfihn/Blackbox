@@ -1,4 +1,4 @@
-import type { AskStreamEvent, DashboardResponse, HealthInfo, ActivityDetail, ActivityRow, SettingsInfo, SubjectDetail, SubjectSummary } from "./types";
+import type { AskStreamEvent, DashboardResponse, Gap, HealthInfo, ActivityDetail, ActivityRow, SettingsInfo, SubjectDetail, SubjectSummary } from "./types";
 
 export async function fetchHealth(): Promise<HealthInfo> {
   const res = await fetch("/api/health");
@@ -129,4 +129,19 @@ export async function saveSettings(patch: { day_boundary_hour?: number; models?:
     body: JSON.stringify(patch),
   });
   if (!res.ok) throw new Error((await res.json()).detail ?? "Failed to save settings");
+}
+
+export async function fetchGaps(): Promise<Gap[]> {
+  const res = await fetch("/api/gaps");
+  if (!res.ok) throw new Error("Failed to load gaps");
+  return (await res.json()).gaps;
+}
+
+export async function answerGap(gap: Gap, text: string): Promise<void> {
+  const res = await fetch("/api/gaps", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ start: gap.start, end: gap.end, text }),
+  });
+  if (!res.ok) throw new Error("Failed to save");
 }

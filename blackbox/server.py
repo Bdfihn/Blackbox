@@ -18,10 +18,11 @@ from .activities import get_activity_detail
 from .ask import DailySuggestions, stream_ask
 from .config import MODEL_ROLES, AppConfig, load_config, with_overrides
 from .db import connect_ro, connect_rw, days_select, init_db, read_settings, regroup_days, write_settings
+from .gaps import open_gaps, save_note
 from .llm import OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
 from .subjects import list_subjects, reassign_alias, subject_detail, update_subject
-from .tz import UTC, logical_day_for_dt
+from .tz import UTC, logical_day_for_dt, parse_utc
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,12 @@ class AliasUpdate(BaseModel):
     name: str | None = None
     type: str | None = None
     category: str | None = None
+
+
+class GapAnswer(BaseModel):
+    start: str
+    end: str
+    text: str = ""
 
 
 class SettingsUpdate(BaseModel):
@@ -204,25 +211,36 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
                 "(source = 'activitywatch' OR kind = 'workout')",
             ]
             ev_params: list = [window["lo"], window["hi"], start_day, end_day]
+            note_clauses = ["logical_day >= ?", "logical_day <= ?", "json_extract(details, '$.note') = 1"]
+            note_params: list = [start_day, end_day]
             for cat in (category, subject_category):
                 if cat:
                     ev_clauses.append("category = ?")
                     ev_params.append(cat)
+                    note_clauses.append("category = ?")
+                    note_params.append(cat)
 
             subject_totals = [
                 dict(r)
                 for r in conn.execute(
                     f"""
                     SELECT subject_id, subject, subject_type, category,
-                           ROUND(SUM(duration_secs), 1) AS total_secs,
+                           ROUND(SUM(secs), 1) AS total_secs,
                            COUNT(*) AS event_count
-                    FROM v_events
-                    WHERE {' AND '.join(ev_clauses)}
+                    FROM (
+                        SELECT subject_id, subject, subject_type, category, duration_secs AS secs
+                        FROM v_events
+                        WHERE {' AND '.join(ev_clauses)}
+                        UNION ALL
+                        SELECT NULL, main_subject, 'note', category, focused_secs
+                        FROM v_activities
+                        WHERE {' AND '.join(note_clauses)}
+                    )
                     GROUP BY subject_id, subject, subject_type, category
                     ORDER BY total_secs DESC
                     LIMIT 25
                     """,
-                    ev_params,
+                    ev_params + note_params,
                 ).fetchall()
             ]
 
@@ -230,14 +248,21 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
                 dict(r)
                 for r in conn.execute(
                     """
-                    SELECT category, ROUND(SUM(duration_secs), 1) AS total_secs
-                    FROM v_events
-                    WHERE start >= ? AND start < ? AND logical_day >= ? AND logical_day <= ?
-                      AND (source = 'activitywatch' OR kind = 'workout')
+                    SELECT category, ROUND(SUM(secs), 1) AS total_secs
+                    FROM (
+                        SELECT category, duration_secs AS secs
+                        FROM v_events
+                        WHERE start >= ? AND start < ? AND logical_day >= ? AND logical_day <= ?
+                          AND (source = 'activitywatch' OR kind = 'workout')
+                        UNION ALL
+                        SELECT category, focused_secs
+                        FROM v_activities
+                        WHERE logical_day >= ? AND logical_day <= ? AND json_extract(details, '$.note') = 1
+                    )
                     GROUP BY category
                     ORDER BY total_secs DESC
                     """,
-                    (window["lo"], window["hi"], start_day, end_day),
+                    (window["lo"], window["hi"], start_day, end_day, start_day, end_day),
                 ).fetchall()
             ]
 
@@ -366,6 +391,39 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
         day = _valid_date(body.date)
         touched = await asyncio.to_thread(pipe.ingest_day, day)
         return {"ingested": day, "touched_days": touched}
+
+    @app.get("/api/gaps")
+    def get_gaps():
+        conn = connect_ro(config.db_path)
+        try:
+            return {"gaps": open_gaps(conn, config.tz, config.day_boundary_hour, datetime.now(UTC))}
+        finally:
+            conn.close()
+
+    @app.post("/api/gaps")
+    async def answer_gap(body: GapAnswer):
+        try:
+            start, end = parse_utc(body.start), parse_utc(body.end)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid gap times") from exc
+        if end <= start:
+            raise HTTPException(status_code=400, detail="Gap must end after it starts")
+        text = body.text.strip()
+        note = {"title": "", "category": ""}
+        if text:
+            note = await asyncio.to_thread(
+                llm.normalize_note,
+                text,
+                start.astimezone(config.tz).strftime("%a %I:%M %p"),
+                end.astimezone(config.tz).strftime("%a %I:%M %p"),
+            )
+        conn = connect_rw(config.db_path)
+        try:
+            save_note(conn, start, end, text, note["title"], note["category"], config.tz, config.day_boundary_hour)
+        finally:
+            conn.close()
+        await asyncio.to_thread(pipe.rebuild_stale_activities)
+        return note
 
     suggestions = DailySuggestions()
 

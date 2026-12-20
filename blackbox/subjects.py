@@ -95,7 +95,7 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, on_batch=None
         SELECT e.identifier
         FROM events e
         LEFT JOIN aliases a ON a.identifier = e.identifier
-        WHERE a.identifier IS NULL
+        WHERE a.identifier IS NULL AND e.source != 'note'
         GROUP BY e.identifier
         ORDER BY SUM(julianday(e.end) - julianday(e.start)) DESC, COUNT(*) DESC
         """

@@ -41,7 +41,7 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
    )
    Note: A source's metrics are NULL (not 0) on days it did not cover. sleep_secs is the night's sleep starting on that logical_day.
    The *_secs activity columns are whole-category totals (gaming_secs is every game together). For time on one game, app, site, or project, sum window rows: SUM(duration_secs) FROM v_events WHERE kind = 'window' AND subject = 'League of Legends'.
-   Only window rows are the user's own time. ai_session rows are an AI agent working, often while the user did something else: report them as agent time, never add them to the user's time.
+   Only window and note rows are the user's own time. ai_session rows are an AI agent working, often while the user did something else: report them as agent time, never add them to the user's time.
 
 2. v_events(
      id INTEGER, start TEXT, end TEXT, start_local TEXT, end_local TEXT, logical_day TEXT,
@@ -51,6 +51,7 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
    Sources: activitywatch (kind='window'), git (kind='commit'), claude_code/agy (kind='ai_session'),
    iphone_health (kind in 'sleep','sleep_awake','sleep_in_bed','steps','heart_rate','resting_hr','hrv','walking_hr','vo2_max','exercise_min','daylight_min','workout'),
    iphone_social (kind in 'message','call','email'; identifier is the person or group conversation; metadata has app, direction 'in'/'out', person, and subject_line for email).
+   note (kind='note'): what the user wrote they did while away from the PC; subject is a short title, category was picked from their words, metadata has text (their own words). kind='note_skipped' rows are questions the user dismissed, not time.
    Use json_extract(metadata, '$.title') for window titles, '$.message' for commits, '$.summary' for AI sessions.
 
 3. v_activities(

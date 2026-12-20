@@ -121,6 +121,8 @@ export class DashboardView {
         </select>
       </div>
 
+      <div id="gap-prompts"></div>
+
       <div class="card">
         <div class="card-header">
           <div class="card-title">Activity Timeline</div>

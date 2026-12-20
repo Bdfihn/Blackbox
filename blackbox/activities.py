@@ -186,6 +186,37 @@ def _build_workout_activities(events: list[dict], day_str: str) -> list[dict]:
     return activities
 
 
+def _build_note_activities(
+    events: list[dict],
+    blocked: list[tuple[datetime, datetime]],
+    day_str: str,
+) -> list[dict]:
+    activities: list[dict] = []
+    for ev in events:
+        if ev["source"] != "note" or ev["kind"] != "note":
+            continue
+        title = ev["meta"].get("title") or ev["identifier"]
+        for ps, pe in _subtract_intervals(ev["start_dt"], ev["end_dt"], blocked):
+            secs = (pe - ps).total_seconds()
+            if secs < 60.0:
+                continue
+            activities.append({
+                "start_dt": ps,
+                "end_dt": pe,
+                "logical_day": day_str,
+                "main_subject_id": None,
+                "main_fallback_name": title,
+                "category": ev["category"],
+                "side_subjects": "[]",
+                "details": json.dumps({"note": True}),
+                "title": title,
+                "title_source": "rule",
+                "event_count": 1,
+                "focused_secs": round(secs, 2),
+            })
+    return activities
+
+
 def _finalize_screen_activity(
     items: list[dict],
     all_day_events: list[dict],
@@ -380,12 +411,14 @@ def rebuild_day_activities(
 
     sleep_acts = _build_sleep_activities(conn, day_str, day_start, day_end)
     workout_acts = _build_workout_activities(events, day_str)
-    blocked = sorted(
+    measured = sorted(
         [(s["start_dt"], s["end_dt"]) for s in sleep_acts + workout_acts]
     )
+    note_acts = _build_note_activities(events, measured, day_str)
+    blocked = sorted(measured + [(s["start_dt"], s["end_dt"]) for s in note_acts])
     activity_acts = _build_screen_activities(events, blocked, day_str, _tracked_intervals(conn, day_start, day_end))
 
-    all_acts = sorted(sleep_acts + workout_acts + activity_acts, key=lambda s: s["start_dt"])
+    all_acts = sorted(sleep_acts + workout_acts + note_acts + activity_acts, key=lambda s: s["start_dt"])
 
     existing_titles = conn.execute(
         """
