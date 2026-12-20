@@ -22,6 +22,9 @@ from .tz import UTC, format_utc, logical_day_bounds, logical_day_for_dt, parse_u
 
 log = logging.getLogger(__name__)
 
+PC_SOURCES = frozenset({"activitywatch", "git", "claude_code", "agy"})
+IPHONE_SOURCES = frozenset({"iphone_health", "iphone_social"})
+
 
 class Pipeline:
     def __init__(self, cfg: AppConfig, llm: OllamaGateway | None = None):
@@ -103,7 +106,7 @@ class Pipeline:
         if only is None or "agy" in only:
             sources.append(AgySource(self._cfg.agy.root, self._summarizer()))
 
-        want_iphone = only is None or bool({"iphone_health", "iphone_social"} & only)
+        want_iphone = only is None or bool(IPHONE_SOURCES & only)
         if want_iphone:
             backup_info = find_backup(self._cfg.iphone.backup_paths)
             if backup_info:
@@ -206,8 +209,11 @@ class Pipeline:
         )
         default_start, _ = logical_day_bounds(lookback_day, self._cfg.tz, self._cfg.day_boundary_hour)
 
+        wanted = set(only) if only is not None else set(PC_SOURCES | IPHONE_SOURCES)
+        wanted -= self._iphone_sources_already_read(wanted & IPHONE_SOURCES)
+
         touched: set[str] = set()
-        for src in self._build_sources(only=only):
+        for src in self._build_sources(only=wanted):
             conn = connect_rw(self._cfg.db_path)
             try:
                 wm = get_watermark(conn, src.name)
@@ -222,6 +228,19 @@ class Pipeline:
         self.build_days(self._stale_days())
         self.title_backlog()
         return sorted(touched)
+
+    def _iphone_sources_already_read(self, names: set[str]) -> set[str]:
+        if not names:
+            return set()
+        backup_info = find_backup(self._cfg.iphone.backup_paths)
+        if not backup_info:
+            return set()
+        backup_ts = backup_info[2].replace(microsecond=0)
+        conn = connect_rw(self._cfg.db_path)
+        try:
+            return {n for n in names if (wm := get_watermark(conn, n)) and wm >= backup_ts}
+        finally:
+            conn.close()
 
     def title_backlog(self, limit: int = 30) -> int:
         with self._write_lock:
@@ -250,8 +269,6 @@ class Pipeline:
 
 async def scheduler_loop(runner: Pipeline, cfg: AppConfig, stop_event: asyncio.Event) -> None:
     await asyncio.to_thread(runner.startup_pass)
-    pc_sources = {"activitywatch", "git", "claude_code", "agy"}
-    iphone_sources = {"iphone_health", "iphone_social"}
     last_pc = datetime.now(UTC)
     last_iphone = datetime.now(UTC)
 
@@ -265,14 +282,14 @@ async def scheduler_loop(runner: Pipeline, cfg: AppConfig, stop_event: asyncio.E
         now = datetime.now(UTC)
         if (now - last_pc).total_seconds() >= cfg.activitywatch.poll_interval_seconds:
             try:
-                await asyncio.to_thread(runner.run_incremental, pc_sources)
+                await asyncio.to_thread(runner.run_incremental, PC_SOURCES)
             except Exception as exc:
                 log.error("PC incremental ingest error: %s", exc)
             last_pc = now
 
         if (now - last_iphone).total_seconds() >= cfg.iphone.poll_interval_seconds:
             try:
-                await asyncio.to_thread(runner.run_incremental, iphone_sources)
+                await asyncio.to_thread(runner.run_incremental, IPHONE_SOURCES)
             except Exception as exc:
                 log.error("iPhone incremental ingest error: %s", exc)
             last_iphone = now

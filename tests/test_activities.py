@@ -331,3 +331,39 @@ def test_the_model_runs_once_at_startup_and_catches_up_on_what_the_day_left_behi
     pipeline.run_incremental()
     assert calls == []
     assert db_conn.execute("SELECT COUNT(*) FROM activities WHERE title_source = 'pending'").fetchone()[0] >= 1
+
+
+def test_iphone_backup_is_only_opened_when_a_newer_one_appears(db_conn, test_config, tmp_path, monkeypatch):
+    import dataclasses
+    import os
+    import sys
+    import types
+
+    manifest = tmp_path / "backups" / "UDID" / "Manifest.db"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_bytes(b"")
+    backup_time = datetime.now(UTC) - timedelta(hours=2)
+    os.utime(manifest, (backup_time.timestamp(), backup_time.timestamp()))
+
+    opened = []
+
+    class _Backup:
+        def __init__(self, **kwargs):
+            opened.append(kwargs["udid"])
+
+        def getFileDecryptedCopy(self, **kwargs):
+            return None
+
+    monkeypatch.setitem(sys.modules, "iOSbackup", types.SimpleNamespace(iOSbackup=_Backup))
+    cfg = dataclasses.replace(test_config, iphone=dataclasses.replace(test_config.iphone, backup_paths=(str(tmp_path / "backups"),)))
+    for source in ("iphone_health", "iphone_social"):
+        replace_window(db_conn, source, backup_time - timedelta(days=1), backup_time, [], [(backup_time - timedelta(days=1), backup_time)], cfg.tz, 4)
+
+    pipeline = Pipeline(cfg, llm=_RecordingLLM(db_conn))
+    pipeline.run_incremental({"iphone_health", "iphone_social"})
+    assert opened == []
+
+    newer = backup_time + timedelta(hours=1)
+    os.utime(manifest, (newer.timestamp(), newer.timestamp()))
+    pipeline.run_incremental({"iphone_health", "iphone_social"})
+    assert opened == ["UDID"]
