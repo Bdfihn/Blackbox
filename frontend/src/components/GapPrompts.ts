@@ -1,12 +1,13 @@
 import { answerGap, draftGap, fetchGaps } from "../api";
 import { CATEGORY_COLORS, escapeHtml, formatClock, formatDuration } from "../format";
-import type { Gap, GapSegment } from "../types";
+import type { Gap, GapActivity, GapSegment } from "../types";
 
 const POLL_MS = 60_000;
 
 interface CardState {
   text: string;
   segments: GapSegment[] | null;
+  activities: GapActivity[];
   busy: boolean;
   error: string;
 }
@@ -38,7 +39,7 @@ export class GapPrompts {
       return;
     }
     const fresh = this.gaps.filter((g) => !this.state.has(gapKey(g)));
-    fresh.forEach((g) => this.state.set(gapKey(g), { text: g.text, segments: null, busy: false, error: "" }));
+    fresh.forEach((g) => this.state.set(gapKey(g), { text: g.text, segments: null, activities: [], busy: false, error: "" }));
     if (fresh.length && !this.first) this.notify(fresh[fresh.length - 1]);
     this.first = false;
     if (this.gaps.map(gapKey).join() !== this.rendered) this.render();
@@ -89,7 +90,12 @@ export class GapPrompts {
               <div class="gap-row" data-row="${i}">
                 <input type="time" data-time value="${s.time}"${i === 0 ? " disabled" : dis}>
                 <input type="text" data-title value="${escapeHtml(s.title)}"${dis}>
-                <span class="gap-subject"><span class="legend-dot" style="background:${CATEGORY_COLORS[s.category] ?? CATEGORY_COLORS.other}"></span>${escapeHtml(s.subject)}</span>
+                <span class="gap-subject">
+                  <span class="legend-dot" style="background:${this.color(st, s.subject)}"></span>
+                  <select data-subject${dis}>${st.activities
+                    .map((a) => `<option value="${escapeHtml(a.name)}"${a.name === s.subject ? " selected" : ""}>${escapeHtml(a.name)}</option>`)
+                    .join("")}</select>
+                </span>
                 <button class="icon-btn" data-remove aria-label="Remove"${dis}>×</button>
               </div>`
           )
@@ -110,6 +116,11 @@ export class GapPrompts {
       </div>`;
   }
 
+  private color(st: CardState, subject: string): string {
+    const category = st.activities.find((a) => a.name === subject)?.category ?? "other";
+    return CATEGORY_COLORS[category] ?? CATEGORY_COLORS.other;
+  }
+
   private wire(card: HTMLElement): void {
     const key = card.dataset.gap as string;
     const gap = this.gaps.find((g) => gapKey(g) === key) as Gap;
@@ -123,8 +134,13 @@ export class GapPrompts {
       const seg = (st.segments as GapSegment[])[Number(row.dataset.row)];
       const time = row.querySelector("[data-time]") as HTMLInputElement;
       const title = row.querySelector("[data-title]") as HTMLInputElement;
+      const subject = row.querySelector("[data-subject]") as HTMLSelectElement;
       time.addEventListener("input", () => (seg.time = time.value));
       title.addEventListener("input", () => (seg.title = title.value));
+      subject.addEventListener("change", () => {
+        seg.subject = subject.value;
+        (row.querySelector(".legend-dot") as HTMLElement).style.background = this.color(st, seg.subject);
+      });
       row.querySelector("[data-remove]")?.addEventListener("click", () => {
         const rest = (st.segments as GapSegment[]).filter((s) => s !== seg);
         st.segments = rest.length ? rest : null;
@@ -151,7 +167,9 @@ export class GapPrompts {
     st.error = "";
     this.renderCard(key);
     try {
-      st.segments = await draftGap(gap, st.text);
+      const draft = await draftGap(gap, st.text);
+      st.segments = draft.segments;
+      st.activities = draft.activities;
     } catch (err) {
       st.error = err instanceof Error ? err.message : String(err);
     }

@@ -12,6 +12,21 @@ GAP_MIN_SECS = 3600.0
 GAP_LOOKBACK = timedelta(hours=48)
 GUESS_ROUND_SECS = 300
 ANSWER_KINDS = ("note", "note_skipped")
+DEFAULT_MINUTES = 30
+ACTIVITY_SUBJECTS = (
+    ("Driving", "offline", "any travel: car, transit, walking somewhere"),
+    ("Eating", "offline", "meals, eating out, takeout"),
+    ("Cooking", "offline", "making food"),
+    ("Chores", "offline", "cleaning, laundry, repairs, helping family or friends with tasks"),
+    ("Errands", "offline", "shopping, groceries, pickups, non-medical appointments"),
+    ("Socializing", "offline", "hanging out, parties, events, potlucks, conventions"),
+    ("Personal care", "offline", "showering, getting ready"),
+    ("Resting", "offline", "naps, lounging"),
+    ("Exercise", "health", "gym, sports, walks for exercise"),
+    ("Medical", "health", "doctor, dentist, therapy"),
+    ("Work", "productivity", "job, school, studying"),
+    ("Watching", "media", "TV and movies away from the PC"),
+)
 _CLOCK_RE = re.compile(r"(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?m?\.?(?![a-z]))?", re.IGNORECASE)
 
 
@@ -100,14 +115,15 @@ def place_segments(segments: list[dict], start: datetime, end: datetime, tz: Zon
         if pinned and last < pinned < end:
             pins[i] = pinned
             last = pinned
+    weights = [max(5, int(seg.get("minutes") or DEFAULT_MINUTES)) for seg in segments]
     i = 0
     while i < len(pins) - 1:
         j = i + 1
         while pins[j] is None:
             j += 1
-        step = (pins[j] - pins[i]) / (j - i)
+        span, total = pins[j] - pins[i], sum(weights[i:j])
         for k in range(i + 1, j):
-            guess = pins[i] + step * (k - i)
+            guess = pins[i] + span * (sum(weights[i:k]) / total)
             rounded = round(guess.timestamp() / GUESS_ROUND_SECS) * GUESS_ROUND_SECS
             pins[k] = min(max(datetime.fromtimestamp(rounded, tz=start.tzinfo), pins[k - 1]), pins[j])
         i = j
@@ -133,8 +149,10 @@ def save_answer(
         for seg in segments:
             if conn.execute("SELECT 1 FROM aliases WHERE identifier = ?", (seg["subject"],)).fetchone():
                 continue
-            subject_id = ensure_subject(conn, seg["subject"], "activity", seg["category"])
-            upsert_alias(conn, seg["subject"], subject_id, proposed_by="llm")
+            row = conn.execute("SELECT id FROM subjects WHERE name = ? AND type = 'activity'", (seg["subject"],)).fetchone()
+            if not row:
+                raise ValueError(f"{seg['subject']} is not an activity")
+            upsert_alias(conn, seg["subject"], int(row["id"]), proposed_by="user")
     for seg in segments:
         events.append({
             "start": parse_utc(seg["start"]),
@@ -159,7 +177,19 @@ def reviewed_segments(segments: list[dict], start: datetime, end: datetime, tz: 
 
 
 def activity_subjects(conn: sqlite3.Connection) -> list[dict]:
+    covers = {name: text for name, _, text in ACTIVITY_SUBJECTS}
     return [
-        {"name": r["name"], "category": r["category"]}
+        {"name": r["name"], "category": r["category"], "covers": covers.get(r["name"], "")}
         for r in conn.execute("SELECT name, category FROM subjects WHERE type = 'activity' ORDER BY name")
     ]
+
+
+def seed_activity_subjects(conn: sqlite3.Connection) -> None:
+    if conn.execute("SELECT 1 FROM settings WHERE key = 'activity_subjects_seeded'").fetchone():
+        return
+    with conn:
+        for name, category, _ in ACTIVITY_SUBJECTS:
+            subject_id = ensure_subject(conn, name, "activity", category)
+            if not conn.execute("SELECT 1 FROM aliases WHERE identifier = ?", (name,)).fetchone():
+                upsert_alias(conn, name, subject_id, proposed_by="rule")
+        conn.execute("INSERT INTO settings (key, value) VALUES ('activity_subjects_seeded', '1')")

@@ -4,10 +4,10 @@ from fastapi.testclient import TestClient
 
 from blackbox.activities import rebuild_day_activities
 from blackbox.db import connect_rw, init_db, replace_window
-from blackbox.gaps import open_gaps, place_segments, resolve_clock, save_answer
+from blackbox.gaps import open_gaps, place_segments, resolve_clock, save_answer, seed_activity_subjects
 from blackbox.llm import OllamaGateway
 from blackbox.server import create_app
-from blackbox.subjects import ensure_subject, resolve_unseen_identifiers, upsert_alias
+from blackbox.subjects import ensure_subject, resolve_unseen_identifiers, update_subject, upsert_alias
 from blackbox.tz import UTC
 
 T = datetime(2026, 7, 1, 0, 0, tzinfo=UTC)
@@ -34,8 +34,8 @@ def _rebuild(conn, tz) -> None:
         rebuild_day_activities(conn, day, tz, 4)
 
 
-def _seg(time: str, subject: str, title: str, start: float, end: float, category: str = "offline") -> dict:
-    return {"time": time, "subject": subject, "title": title, "category": category,
+def _seg(time: str, subject: str, title: str, start: float, end: float) -> dict:
+    return {"time": time, "subject": subject, "title": title,
             "start": _at(start).strftime("%Y-%m-%dT%H:%M:%SZ"), "end": _at(end).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
@@ -77,7 +77,7 @@ def test_afk_time_with_the_pc_on_is_still_asked_about(db_conn, test_config):
     assert [(g["start"], g["end"]) for g in gaps] == [("2026-07-01T15:30:00Z", "2026-07-01T17:00:00Z")]
 
 
-def test_draft_times_use_what_was_said_and_round_the_rest(test_config):
+def test_draft_times_use_what_was_said_and_split_the_rest_by_rough_length(test_config):
     tz = test_config.tz
     start, end = _at(15.5), _at(19)
     assert resolve_clock("around 2", start, end, tz) == _at(19)
@@ -88,14 +88,14 @@ def test_draft_times_use_what_was_said_and_round_the_rest(test_config):
 
     placed = place_segments(
         [
-            {"subject": "Driving", "title": "Drove to Dad's", "category": "offline", "time": ""},
-            {"subject": "Helping family", "title": "Car batteries", "category": "offline", "time": ""},
-            {"subject": "Eating out", "title": "McDonald's at Walmart", "category": "offline", "time": "12:30"},
-            {"subject": "Driving", "title": "Drove home", "category": "offline", "time": "nonsense"},
+            {"subject": "Driving", "title": "Drove to Dad's", "minutes": 20, "time": ""},
+            {"subject": "Chores", "title": "Car batteries", "minutes": 90, "time": ""},
+            {"subject": "Eating", "title": "McDonald's at Walmart", "minutes": 30, "time": "12:30"},
+            {"subject": "Driving", "title": "Drove home", "minutes": 15, "time": "nonsense"},
         ],
         start, end, tz,
     )
-    assert [p["time"] for p in placed] == ["10:30", "11:30", "12:30", "13:15"]
+    assert [p["time"] for p in placed] == ["10:30", "10:50", "12:30", "13:30"]
     assert placed[0]["start"] == "2026-07-01T15:30:00Z"
     assert placed[-1]["end"] == "2026-07-01T19:00:00Z"
     assert all(a["end"] == b["start"] for a, b in zip(placed, placed[1:]))
@@ -104,9 +104,9 @@ def test_draft_times_use_what_was_said_and_round_the_rest(test_config):
 def test_answer_becomes_activities_with_reusable_subjects(db_conn, test_config):
     tz = test_config.tz
     _windows(db_conn, tz, [(15, 15.5), (18, 18.5)])
-    with db_conn:
-        commute_id = ensure_subject(db_conn, "Commute", "activity", "offline")
-        upsert_alias(db_conn, "Driving", commute_id, "user")
+    seed_activity_subjects(db_conn)
+    driving_id = db_conn.execute("SELECT id FROM subjects WHERE name = 'Driving'").fetchone()[0]
+    update_subject(db_conn, driving_id, name="Commute")
     replace_window(
         db_conn, "iphone_health", _at(16.5), _at(17),
         [{"start": _at(16.5), "end": _at(17), "kind": "workout", "identifier": "Basketball", "metadata": {}}],
@@ -115,8 +115,8 @@ def test_answer_becomes_activities_with_reusable_subjects(db_conn, test_config):
     save_answer(
         db_conn, _at(15.5), _at(18), "drove to the Y and played pickup with Sam",
         [
-            _seg("10:30", "Driving", "Drove to the Y", 15.5, 16),
-            _seg("11:00", "Exercise", "Pickup basketball with Sam", 16, 18, "health"),
+            _seg("10:30", "Commute", "Drove to the Y", 15.5, 16),
+            _seg("11:00", "Exercise", "Pickup basketball with Sam", 16, 18),
         ],
         tz, 4,
     )
@@ -150,20 +150,26 @@ def test_draft_and_save_through_the_api(test_config, monkeypatch):
 
     seen = {}
 
-    def fake_extract(self, text, start_clock, end_clock, existing):
-        seen["args"] = (text, start_clock, end_clock, existing)
+    def fake_extract(self, text, start_clock, end_clock, activities):
+        seen["args"] = (text, start_clock, end_clock, [a["name"] for a in activities])
         return [
-            {"subject": "Driving", "title": "Drove to Amy's", "category": "offline", "time": ""},
-            {"subject": "Socializing", "title": "Amy's birthday dinner", "category": "offline", "time": "11"},
+            {"subject": "Driving", "title": "Drove to Amy's", "minutes": 20, "time": ""},
+            {"subject": "Socializing", "title": "Amy's birthday dinner", "minutes": 120, "time": "11"},
         ]
 
     monkeypatch.setattr(OllamaGateway, "extract_note", fake_extract)
     gap = {"start": "2026-07-01T15:30:00Z", "end": "2026-07-01T18:00:00Z"}
     app = create_app(test_config)
     with TestClient(app) as client:
-        draft = client.post("/api/gaps/draft", json={**gap, "text": " drove to amy's bday dinner "}).json()["segments"]
-        assert seen["args"] == ("drove to amy's bday dinner", "Wed 10:30 AM", "Wed 01:00 PM", [])
+        result = client.post("/api/gaps/draft", json={**gap, "text": " drove to amy's bday dinner "}).json()
+        draft = result["segments"]
+        assert seen["args"][:3] == ("drove to amy's bday dinner", "Wed 10:30 AM", "Wed 01:00 PM")
+        assert "Driving" in seen["args"][3] and "Socializing" in seen["args"][3]
+        assert {"name": "Exercise", "category": "health"} in result["activities"]
         assert [(s["time"], s["subject"]) for s in draft] == [("10:30", "Driving"), ("11:00", "Socializing")]
+
+        invented = [{**draft[0], "subject": "Potluck"}, {**draft[1]}]
+        assert client.post("/api/gaps", json={**gap, "text": "x", "segments": invented}).status_code == 400
 
         bad = [{**draft[0]}, {**draft[1], "time": "10:00"}]
         assert client.post("/api/gaps", json={**gap, "text": "x", "segments": bad}).status_code == 400

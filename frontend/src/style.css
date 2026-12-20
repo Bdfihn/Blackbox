@@ -1289,7 +1289,8 @@ select {
 }
 
 .gap-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) 170px 24px;
   align-items: center;
   gap: 8px;
 }
@@ -1304,18 +1305,15 @@ select {
   color-scheme: dark;
 }
 
-.gap-row input[type="text"] {
-  flex: 1;
-  min-width: 0;
+.gap-row input[type="time"],
+.gap-row select {
+  width: 100%;
 }
 
 .gap-subject {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
 }
 
 .gap-error {

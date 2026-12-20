@@ -240,5 +240,14 @@ export interface GapSegment {
   time: string;
   subject: string;
   title: string;
+}
+
+export interface GapActivity {
+  name: string;
   category: string;
+}
+
+export interface GapDraftResult {
+  segments: GapSegment[];
+  activities: GapActivity[];
 }

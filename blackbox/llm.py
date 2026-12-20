@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 
 import ollama
 
@@ -32,28 +33,6 @@ CLASSIFY_SCHEMA = {
         "confidence": {"type": "number"},
     },
     "required": ["name", "type", "category"],
-}
-
-NOTE_CATEGORIES = ("offline", "health", "productivity", "media", "gaming", "communication", "other")
-
-NOTE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "events": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "subject": {"type": "string"},
-                    "title": {"type": "string"},
-                    "category": {"type": "string", "enum": list(NOTE_CATEGORIES)},
-                    "time": {"type": "string"},
-                },
-                "required": ["subject", "title", "category", "time"],
-            },
-        },
-    },
-    "required": ["events"],
 }
 
 TITLE_SCHEMA = {
@@ -180,36 +159,60 @@ class OllamaGateway:
             log.warning("LLM title_activity failed: %s", exc)
             return None
 
-    def extract_note(self, text: str, start_clock: str, end_clock: str, existing: list[dict]) -> list[dict]:
+    def extract_note(self, text: str, start_clock: str, end_clock: str, activities: list[dict]) -> list[dict]:
+        names = [a["name"] for a in activities]
+        if not names:
+            return []
+        listing = "\n".join(f"  {a['name']}" + (f": {a['covers']}" if a.get("covers") else "") for a in activities)
         prompt = (
             "Someone was away from their computer and described, in their own words, what they did.\n"
             f"Away from {start_clock} to {end_clock}.\n"
             f"Their words: {text}\n"
             "Split it into the separate things they did, in the order they happened. "
-            "Getting somewhere (driving, transit, walking) is its own entry. Keep the rest of what happened together as one; never invent things they did not say.\n"
+            "Only include what they said; never add anything they did not mention. "
+            "When they say they went somewhere (drove, went to, took the bus), that trip is its own Driving entry "
+            "before what they did there; when they do not mention getting there, add no Driving entry.\n"
             "For each, return:\n"
-            "- subject: the generic kind of activity in 1-2 words, reusable on any day, like Driving, Cooking, "
-            "Eating out, Socializing, Shopping, Errands, Chores, Exercise, Resting, Helping family, Work, Class. "
-            "Never a specific event, person, or place. If one of their existing activities fits, return its name exactly.\n"
-            f"  Existing activities: {json.dumps(existing, ensure_ascii=False)}\n"
-            "- title: 2-6 words saying specifically what happened, with their own names for people, places, and events. "
-            "Capitalize the first word and proper names. Never put times or durations in the title.\n"
-            "- category, for a new subject:\n"
-            "  offline: time out or at home away from screens: social events, meals, errands, shopping, travel, driving, chores, resting\n"
-            "  health: exercise, sports, doctor and dentist visits, therapy\n"
-            "  productivity: work, school, classes, studying, job interviews\n"
-            "  media: watching TV or movies, reading, concerts\n"
-            "  gaming: console or tabletop games\n"
-            "  communication: phone or video calls\n"
-            "  other: only when nothing above fits\n"
+            "- activity: exactly one of these:\n"
+            f"{listing}\n"
+            "- title: 2-6 words saying specifically what happened, with their own names for people, places, and events, "
+            "and no details they did not give. Sentence case: capitalize only the first word and names. "
+            "Never put times or durations in the title.\n"
+            "- minutes: a rough guess of how long this usually takes\n"
             "- time: the clock time they said this specific thing started, copied from their words, or empty if they did not say one"
         )
-        known = {e["name"].casefold(): e for e in existing}
+        schema = {
+            "type": "object",
+            "properties": {
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "activity": {"type": "string", "enum": names},
+                            "title": {"type": "string"},
+                            "minutes": {"type": "integer"},
+                            "time": {"type": "string"},
+                        },
+                        "required": ["activity", "title", "minutes", "time"],
+                    },
+                },
+            },
+            "required": ["events"],
+        }
+        known = {n.casefold(): n for n in names}
+        for _ in range(2):
+            segments = self._extract_once(prompt, schema, known)
+            if segments:
+                return segments
+        return []
+
+    def _extract_once(self, prompt: str, schema: dict, known: dict[str, str]) -> list[dict]:
         try:
             response = self._client.chat(
                 model=self._cfg.models.title,
                 messages=[{"role": "user", "content": prompt}],
-                format=NOTE_SCHEMA,
+                format=schema,
                 options={"num_ctx": self._cfg.ollama_num_ctx, "temperature": 0.2},
             )
             items = json.loads(response["message"]["content"]).get("events") or []
@@ -220,19 +223,18 @@ class OllamaGateway:
         for item in items:
             if not isinstance(item, dict):
                 continue
-            subject = " ".join(str(item.get("subject") or "").split()).strip("\"'")[:40]
-            title = " ".join(str(item.get("title") or "").split()).strip("\"'")[:80]
+            subject = known.get(str(item.get("activity") or "").strip().casefold())
             if not subject:
                 continue
-            match = known.get(subject.casefold())
-            category = match["category"] if match else str(item.get("category") or "")
+            title = " ".join(str(item.get("title") or "").split()).strip("\"'")[:80]
+            minutes = re.search(r"\d+", str(item.get("minutes") or ""))
             segments.append({
-                "subject": match["name"] if match else subject[:1].upper() + subject[1:],
+                "subject": subject,
                 "title": title or subject,
-                "category": category if category in NOTE_CATEGORIES else "offline",
+                "minutes": int(minutes.group()) if minutes else 0,
                 "time": str(item.get("time") or ""),
             })
-        return segments or [{"subject": "Away", "title": " ".join(text.split())[:60], "category": "offline", "time": ""}]
+        return segments
 
     def suggest_questions(self, context: dict, slots: dict[str, str]) -> dict[str, str] | None:
         schema = {

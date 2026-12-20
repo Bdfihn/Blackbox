@@ -18,8 +18,8 @@ from .activities import get_activity_detail
 from .ask import DailySuggestions, stream_ask
 from .config import MODEL_ROLES, AppConfig, load_config, with_overrides
 from .db import connect_ro, connect_rw, days_select, init_db, read_settings, regroup_days, write_settings
-from .gaps import activity_subjects, open_gaps, place_segments, reviewed_segments, save_answer
-from .llm import NOTE_CATEGORIES, OllamaGateway
+from .gaps import activity_subjects, open_gaps, place_segments, reviewed_segments, save_answer, seed_activity_subjects
+from .llm import OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
 from .subjects import list_subjects, reassign_alias, subject_detail, update_subject
 from .tz import UTC, logical_day_for_dt, parse_utc
@@ -67,7 +67,6 @@ class GapSegment(BaseModel):
     time: str
     subject: str
     title: str
-    category: str
 
 
 class GapAnswer(BaseModel):
@@ -112,6 +111,7 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
             if built and int(built["value"]) != config.day_boundary_hour:
                 regroup_days(conn, config.tz, config.day_boundary_hour)
             write_settings(conn, {"built_boundary": str(config.day_boundary_hour)})
+            seed_activity_subjects(conn)
         finally:
             conn.close()
 
@@ -431,14 +431,20 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
             raise HTTPException(status_code=400, detail="Say what you did")
         conn = connect_ro(config.db_path)
         try:
-            existing = activity_subjects(conn)
+            activities = activity_subjects(conn)
         finally:
             conn.close()
         clock = "%a %I:%M %p"
         segments = await asyncio.to_thread(
-            llm.extract_note, text, start.astimezone(config.tz).strftime(clock), end.astimezone(config.tz).strftime(clock), existing
+            llm.extract_note, text, start.astimezone(config.tz).strftime(clock), end.astimezone(config.tz).strftime(clock), activities
         )
-        return {"segments": place_segments(segments, start, end, config.tz)}
+        if not segments:
+            raise HTTPException(status_code=502, detail="Couldn't read that. Try saying it differently.")
+        placed = place_segments(segments, start, end, config.tz)
+        return {
+            "segments": [{k: seg[k] for k in ("time", "subject", "title")} for seg in placed],
+            "activities": [{"name": a["name"], "category": a["category"]} for a in activities],
+        }
 
     @app.post("/api/gaps")
     async def answer_gap(body: GapAnswer):
@@ -447,16 +453,20 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
         segments = [s.model_dump() for s in body.segments]
         for seg in segments:
             seg["subject"], seg["title"] = seg["subject"].strip(), seg["title"].strip()
-            if not seg["subject"] or not seg["title"] or seg["category"] not in NOTE_CATEGORIES:
-                raise HTTPException(status_code=400, detail="Each entry needs a subject, title, and category")
+            if not seg["title"]:
+                raise HTTPException(status_code=400, detail="Each entry needs a title")
         if segments and not text:
             raise HTTPException(status_code=400, detail="Say what you did")
-        try:
-            placed = reviewed_segments(segments, start, end, config.tz)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
         conn = connect_rw(config.db_path)
         try:
+            names = {a["name"] for a in activity_subjects(conn)}
+            unknown = [seg["subject"] for seg in segments if seg["subject"] not in names]
+            if unknown:
+                raise HTTPException(status_code=400, detail=f"{unknown[0]} is not an activity")
+            try:
+                placed = reviewed_segments(segments, start, end, config.tz)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             save_answer(conn, start, end, text, placed, config.tz, config.day_boundary_hour)
         finally:
             conn.close()

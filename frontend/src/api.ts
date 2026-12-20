@@ -1,4 +1,4 @@
-import type { AskStreamEvent, DashboardResponse, Gap, GapSegment, HealthInfo, ActivityDetail, ActivityRow, SettingsInfo, SubjectDetail, SubjectSummary } from "./types";
+import type { AskStreamEvent, DashboardResponse, Gap, GapDraftResult, GapSegment, HealthInfo, ActivityDetail, ActivityRow, SettingsInfo, SubjectDetail, SubjectSummary } from "./types";
 
 export async function fetchHealth(): Promise<HealthInfo> {
   const res = await fetch("/api/health");
@@ -137,14 +137,14 @@ export async function fetchGaps(): Promise<Gap[]> {
   return (await res.json()).gaps;
 }
 
-export async function draftGap(gap: Gap, text: string): Promise<GapSegment[]> {
+export async function draftGap(gap: Gap, text: string): Promise<GapDraftResult> {
   const res = await fetch("/api/gaps/draft", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ start: gap.start, end: gap.end, text }),
   });
   if (!res.ok) throw new Error((await res.json()).detail ?? "Failed to draft");
-  return (await res.json()).segments;
+  return res.json();
 }
 
 export async function answerGap(gap: Gap, text: string, segments: GapSegment[]): Promise<void> {
