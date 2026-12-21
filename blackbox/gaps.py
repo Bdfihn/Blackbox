@@ -149,9 +149,9 @@ def save_answer(
         for seg in segments:
             if conn.execute("SELECT 1 FROM aliases WHERE identifier = ?", (seg["subject"],)).fetchone():
                 continue
-            row = conn.execute("SELECT id FROM subjects WHERE name = ? AND type = 'activity'", (seg["subject"],)).fetchone()
+            row = conn.execute("SELECT id FROM subjects WHERE name = ?", (seg["subject"],)).fetchone()
             if not row:
-                raise ValueError(f"{seg['subject']} is not an activity")
+                raise ValueError(f"{seg['subject']} is not a subject")
             upsert_alias(conn, seg["subject"], int(row["id"]), proposed_by="user")
     for seg in segments:
         events.append({
@@ -176,11 +176,25 @@ def reviewed_segments(segments: list[dict], start: datetime, end: datetime, tz: 
     return [{**seg, "start": format_utc(bounds[i]), "end": format_utc(bounds[i + 1])} for i, seg in enumerate(segments)]
 
 
-def activity_subjects(conn: sqlite3.Connection) -> list[dict]:
-    covers = {name: text for name, _, text in ACTIVITY_SUBJECTS}
-    return [
+def activity_subjects(conn: sqlite3.Connection, text: str = "") -> list[dict]:
+    covers = {name: desc for name, _, desc in ACTIVITY_SUBJECTS}
+    fixed = [
         {"name": r["name"], "category": r["category"], "covers": covers.get(r["name"], "")}
         for r in conn.execute("SELECT name, category FROM subjects WHERE type = 'activity' ORDER BY name")
+    ]
+    return fixed + named_subjects(conn, text)
+
+
+def named_subjects(conn: sqlite3.Connection, text: str) -> list[dict]:
+    words = text.casefold()
+    if not words.strip():
+        return []
+    return [
+        {"name": r["name"], "category": r["category"], "covers": "they named this, so use it for what they did with it"}
+        for r in conn.execute(
+            "SELECT name, category FROM subjects WHERE type NOT IN ('activity', 'contact') AND length(name) >= 3 ORDER BY name"
+        )
+        if re.search(rf"(?<!\w){re.escape(r['name'].casefold())}(?!\w)", words)
     ]
 
 

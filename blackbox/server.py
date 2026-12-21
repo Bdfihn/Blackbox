@@ -431,7 +431,7 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
             raise HTTPException(status_code=400, detail="Say what you did")
         conn = connect_ro(config.db_path)
         try:
-            activities = activity_subjects(conn)
+            activities = activity_subjects(conn, text)
         finally:
             conn.close()
         clock = "%a %I:%M %p"
@@ -459,10 +459,10 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
             raise HTTPException(status_code=400, detail="Say what you did")
         conn = connect_rw(config.db_path)
         try:
-            names = {a["name"] for a in activity_subjects(conn)}
+            names = {a["name"] for a in activity_subjects(conn, text)}
             unknown = [seg["subject"] for seg in segments if seg["subject"] not in names]
             if unknown:
-                raise HTTPException(status_code=400, detail=f"{unknown[0]} is not an activity")
+                raise HTTPException(status_code=400, detail=f"{unknown[0]} is not one of the choices")
             try:
                 placed = reviewed_segments(segments, start, end, config.tz)
             except ValueError as exc:

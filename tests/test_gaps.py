@@ -193,3 +193,39 @@ def test_draft_and_save_through_the_api(test_config, monkeypatch):
         assert subjects["Driving"] == (2700.0, "activity")
         assert subjects["Socializing"] == (6300.0, "activity")
         assert all(t["subject_id"] is not None for t in dash["subject_totals"] if t["subject_type"] == "activity")
+
+
+def test_an_answer_that_names_a_tracked_subject_counts_toward_it(test_config, monkeypatch):
+    conn = connect_rw(test_config.db_path)
+    init_db(conn, test_config.tz, 4)
+    _windows(conn, test_config.tz, [(15, 15.5), (18, 18.5)])
+    with conn:
+        youtube_id = ensure_subject(conn, "YouTube", "site", "media")
+        upsert_alias(conn, "youtube.com", youtube_id, "rule")
+        ensure_subject(conn, "Discord", "app", "communication")
+    _rebuild(conn, test_config.tz)
+    conn.close()
+
+    offered = {}
+
+    def fake_extract(self, text, start_clock, end_clock, activities):
+        offered[text] = [a["name"] for a in activities]
+        return [{"subject": "YouTube", "title": "YouTube on phone", "minutes": 60, "time": ""}]
+
+    monkeypatch.setattr(OllamaGateway, "extract_note", fake_extract)
+    gap = {"start": "2026-07-01T15:30:00Z", "end": "2026-07-01T18:00:00Z"}
+    with TestClient(create_app(test_config)) as client:
+        draft = client.post("/api/gaps/draft", json={**gap, "text": "watched YouTube on my phone"}).json()
+        assert "YouTube" in offered["watched YouTube on my phone"] and "Watching" in offered["watched YouTube on my phone"]
+        assert "Discord" not in offered["watched YouTube on my phone"]
+        assert {"name": "YouTube", "category": "media"} in draft["activities"]
+
+        unnamed = [{**draft["segments"][0], "subject": "Discord"}]
+        assert client.post("/api/gaps", json={**gap, "text": "watched YouTube on my phone", "segments": unnamed}).status_code == 400
+        assert client.post("/api/gaps", json={**gap, "text": "watched tv", "segments": draft["segments"]}).status_code == 400
+        assert client.post("/api/gaps", json={**gap, "text": "watched YouTube on my phone", "segments": draft["segments"]}).json() == {"saved": 1}
+
+        dash = client.get("/api/dashboard?start=2026-07-01&end=2026-07-01").json()
+        subjects = {t["subject"]: t["total_secs"] for t in dash["subject_totals"]}
+        assert subjects["YouTube"] == 9000.0
+        assert "Watching" not in subjects
