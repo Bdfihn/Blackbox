@@ -70,7 +70,7 @@ def open_gaps(conn: sqlite3.Connection, tz: ZoneInfo, boundary_hour: int, now: d
                     "start_local": _local(prev_end, tz),
                     "end_local": _local(start, tz),
                     "text": _meta(draft).get("text", "") if draft else "",
-                    "photos": [{k: p[k] for k in ("id", "time_local", "place")} for p in inside],
+                    "photos": [photo_ref(p) for p in inside],
                 })
         if prev_end is None or end > prev_end:
             prev_end, woke = end, r["category"] == "sleep"
@@ -88,6 +88,10 @@ def photos_between(conn: sqlite3.Connection, start: datetime, end: datetime, tz:
         at = parse_utc(r["start"])
         out.append({"id": meta.get("photo_id", ""), "at": at, "time_local": _local(at, tz), "place": meta.get("place", "")})
     return [p for p in out if p["id"]]
+
+
+def photo_ref(photo: dict) -> dict:
+    return {k: photo[k] for k in ("id", "time_local", "place")}
 
 
 def _meta(row) -> dict:

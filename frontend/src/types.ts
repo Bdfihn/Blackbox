@@ -97,6 +97,7 @@ export interface DashboardResponse {
   subject_totals: SubjectTotal[];
   category_totals: CategoryTotal[];
   sleep_stages: SleepStageRow[];
+  photos: PhotoRef[];
 }
 
 export interface EventRow {

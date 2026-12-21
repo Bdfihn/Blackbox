@@ -1535,6 +1535,13 @@ select {
   margin-left: 4px;
 }
 
+.tooltip-photo {
+  display: block;
+  width: 160px;
+  border-radius: 6px;
+  margin-bottom: 6px;
+}
+
 .photo-places {
   margin-top: 6px;
 }

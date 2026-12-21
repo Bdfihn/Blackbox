@@ -115,3 +115,19 @@ def test_dashboard_day_includes_a_night_that_started_the_evening_before(test_con
         for day in ("2026-07-01", "2026-07-02"):
             acts = client.get(f"/api/dashboard?start={day}&end={day}").json()["activities"]
             assert [(a["logical_day"], a["category"]) for a in acts] == [("2026-07-02", "sleep")]
+
+
+def test_dashboard_photos_follow_the_timeline_rows(test_config):
+    conn = connect_rw(test_config.db_path)
+    init_db(conn, test_config.tz, 4)
+    photo = "22222222-2222-2222-2222-222222222222"
+    at = datetime(2026, 7, 2, 7, 0, tzinfo=UTC)
+    events = [{"start": at, "end": at, "kind": "photo", "identifier": "place:home",
+               "metadata": {"photo_id": photo, "place": "Home", "video": False}}]
+    replace_window(conn, "iphone_photos", at - timedelta(hours=1), at + timedelta(hours=1), events, [], test_config.tz, 4)
+    conn.close()
+
+    with TestClient(create_app(test_config)) as client:
+        night_of = client.get("/api/dashboard?start=2026-07-01&end=2026-07-01").json()["photos"]
+        assert night_of == [{"id": photo, "time_local": "2026-07-02T02:00:00", "place": "Home"}]
+        assert client.get("/api/dashboard?start=2026-07-02&end=2026-07-02").json()["photos"] == []

@@ -9,7 +9,7 @@ import {
   listDaysBetween,
   toHourOffset,
 } from "../format";
-import type { CoverageRow, ActivityRow } from "../types";
+import type { CoverageRow, ActivityRow, PhotoRef } from "../types";
 
 interface TimelineItem {
   id: number;
@@ -24,6 +24,19 @@ interface TimelineItem {
   durationSecs: number;
   focusedSecs: number;
   sideRaw: string;
+}
+
+interface PhotoMark {
+  id: string;
+  day: string;
+  x: number;
+  timeLocal: string;
+  place: string;
+}
+
+function rowDay(localIso: string, boundaryHour: number): string {
+  const date = localIso.slice(0, 10);
+  return Number(localIso.slice(11, 13)) < boundaryHour ? addDays(date, -1) : date;
 }
 
 interface UncoveredBand {
@@ -94,6 +107,7 @@ export function renderTimelinePlot(
     boundaryHour: number;
     activities: ActivityRow[];
     coverage: CoverageRow[];
+    photos: PhotoRef[];
     onSelectActivity: (id: number) => void;
     tooltipEl: HTMLElement;
   }
@@ -106,9 +120,7 @@ export function renderTimelinePlot(
   for (const s of opts.activities) {
     const start = toHourOffset(s.start_local, opts.boundaryHour);
     const end = start + Math.max(0.05, s.duration_secs / 3600);
-    const firstRow = Number(s.start_local.slice(11, 13)) < opts.boundaryHour
-      ? addDays(s.start_local.slice(0, 10), -1)
-      : s.start_local.slice(0, 10);
+    const firstRow = rowDay(s.start_local, opts.boundaryHour);
     for (let row = 0; row * 24 < end; row++) {
       const day = addDays(firstRow, row);
       if (!shown.has(day)) continue;
@@ -129,10 +141,21 @@ export function renderTimelinePlot(
     }
   }
 
+  const photos: PhotoMark[] = opts.photos
+    .map((p) => ({
+      id: p.id,
+      day: rowDay(p.time_local, opts.boundaryHour),
+      x: toHourOffset(p.time_local, opts.boundaryHour),
+      timeLocal: p.time_local,
+      place: p.place,
+    }))
+    .filter((p) => shown.has(p.day));
+
   const uncovered = computeUncoveredBands(days, opts.coverage, opts.boundaryHour, opts.today);
 
   const width = Math.max(700, container.clientWidth || 960);
   const height = Math.max(110, days.length * 36 + 50);
+  const bandwidth = ((height - 42) / (days.length + 0.22)) * 0.78;
 
   const plot = Plot.plot({
     width,
@@ -177,6 +200,15 @@ export function renderTimelinePlot(
         insetBottom: 1,
       }),
       Plot.ruleX([0]),
+      Plot.dot(photos, {
+        x: "x",
+        y: "day",
+        dy: bandwidth / 2 - 1,
+        r: 2.5,
+        fill: "#e6e8ec",
+        stroke: "#14161b",
+        strokeWidth: 1,
+      }),
     ],
   });
 
@@ -224,6 +256,28 @@ export function renderTimelinePlot(
     });
   });
 
+  plot.querySelectorAll('g[aria-label="dot"] circle').forEach((circle, idx) => {
+    const photo = photos[idx];
+    if (!photo) return;
+    const el = circle as SVGCircleElement;
+    const src = `/api/photos/${encodeURIComponent(photo.id)}.jpg`;
+    el.style.cursor = "pointer";
+    el.addEventListener("mousemove", (ev) => {
+      opts.tooltipEl.style.display = "block";
+      opts.tooltipEl.style.left = `${ev.clientX + 12}px`;
+      opts.tooltipEl.style.top = `${ev.clientY + 12}px`;
+      opts.tooltipEl.innerHTML =
+        `<img class="tooltip-photo" src="${src}" alt="">` +
+        `<div>${formatClock(photo.timeLocal)}${photo.place ? ` · ${escapeHtml(photo.place)}` : ""}</div>`;
+    });
+    el.addEventListener("mouseleave", () => {
+      opts.tooltipEl.style.display = "none";
+    });
+    el.addEventListener("click", () => {
+      opts.tooltipEl.style.display = "none";
+      window.open(src, "_blank", "noopener");
+    });
+  });
 
   container.appendChild(plot);
 }

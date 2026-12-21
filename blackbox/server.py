@@ -18,7 +18,7 @@ from .activities import get_activity_detail
 from .ask import DailySuggestions, stream_ask
 from .config import MODEL_ROLES, AppConfig, load_config, with_overrides
 from .db import connect_ro, connect_rw, days_select, init_db, read_settings, regroup_days, write_settings
-from .gaps import activity_subjects, open_gaps, photos_between, place_segments, reviewed_segments, save_answer, seed_activity_subjects
+from .gaps import activity_subjects, open_gaps, photo_ref, photos_between, place_segments, reviewed_segments, save_answer, seed_activity_subjects
 from .llm import OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
 from .sources.iphone_photos import valid_photo_id
@@ -301,6 +301,8 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
                     (start_day, end_day),
                 ).fetchall()
             ]
+
+            photos = [photo_ref(p) for p in photos_between(conn, rows_start, rows_end, config.tz)]
         finally:
             conn.close()
 
@@ -313,6 +315,7 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
             "subject_totals": subject_totals,
             "category_totals": category_totals,
             "sleep_stages": sleep_stages,
+            "photos": photos,
         }
 
     @app.get("/api/activities/{activity_id}")
@@ -322,7 +325,7 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
             detail = get_activity_detail(conn, activity_id)
             if detail:
                 found = photos_between(conn, parse_utc(detail["start"]), parse_utc(detail["end"]), config.tz)
-                detail["photos"] = [{k: p[k] for k in ("id", "time_local", "place")} for p in found]
+                detail["photos"] = [photo_ref(p) for p in found]
         finally:
             conn.close()
         if not detail:

@@ -218,6 +218,7 @@ export class DashboardView {
         boundaryHour: this.health.day_boundary_hour,
         activities: this.lastData.activities,
         coverage: this.lastData.coverage,
+        photos: this.lastData.photos,
         onSelectActivity: (id) => {
           void openActivityDrawer(id, () => void this.load(), { start: this.startDay, end: this.endDay });
         },
@@ -229,6 +230,7 @@ export class DashboardView {
     if (legendEl) {
       legendEl.innerHTML =
         `<span class="legend-item"><span class="legend-dot" style="background:#1a1d24;border:1px dashed #2b303c"></span>no data</span>` +
+        `<span class="legend-item"><span class="legend-dot" style="background:#e6e8ec;border-radius:50%"></span>photo</span>` +
         Object.entries(CATEGORY_COLORS)
           .filter(([k]) => k !== "uncategorized")
           .map(
