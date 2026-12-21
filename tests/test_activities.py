@@ -43,7 +43,7 @@ def test_activities_keep_brief_interruption_and_split_sustained_switch(db_conn, 
     assert acts_after[0]["title_source"] == "user"
 
 
-def test_sleep_crossing_4am_boundary_stays_one_activity(db_conn, test_config):
+def test_sleep_crossing_the_day_boundary_is_one_activity_on_the_wake_day(db_conn, test_config):
     tz = test_config.tz
     with db_conn:
         sleep_id = ensure_subject(db_conn, "Sleep", "sleep", "sleep")
@@ -63,9 +63,9 @@ def test_sleep_crossing_4am_boundary_stays_one_activity(db_conn, test_config):
 
     day1 = db_conn.execute("SELECT * FROM v_activities WHERE logical_day = '2026-07-01' AND category = 'sleep'").fetchall()
     day2 = db_conn.execute("SELECT * FROM v_activities WHERE logical_day = '2026-07-02' AND category = 'sleep'").fetchall()
-    assert len(day1) == 1
-    assert day1[0]["focused_secs"] == 27000.0
-    assert len(day2) == 0
+    assert len(day1) == 0
+    assert len(day2) == 1
+    assert day2[0]["focused_secs"] == 27000.0
 
 
 class _RecordingLLM:

@@ -22,7 +22,7 @@ from .gaps import activity_subjects, open_gaps, place_segments, reviewed_segment
 from .llm import OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
 from .subjects import list_subjects, reassign_alias, subject_detail, update_subject
-from .tz import UTC, logical_day_for_dt, parse_utc
+from .tz import UTC, format_utc, logical_day_bounds, logical_day_for_dt, parse_utc
 
 log = logging.getLogger(__name__)
 
@@ -195,8 +195,10 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
                 ).fetchall()
             ]
 
-            act_clauses = ["logical_day >= ?", "logical_day <= ?"]
-            act_params: list = [start_day, end_day]
+            rows_start = logical_day_bounds(start_day, config.tz, config.day_boundary_hour)[0]
+            rows_end = logical_day_bounds(end_day, config.tz, config.day_boundary_hour)[1]
+            act_clauses = ["((logical_day >= ? AND logical_day <= ?) OR (end > ? AND start < ?))"]
+            act_params: list = [start_day, end_day, format_utc(rows_start), format_utc(rows_end)]
             if category:
                 act_clauses.append("category = ?")
                 act_params.append(category)

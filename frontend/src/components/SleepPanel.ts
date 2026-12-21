@@ -1,5 +1,5 @@
 import * as Plot from "@observablehq/plot";
-import { formatClock, formatDayLabel, formatDuration, formatHour } from "../format";
+import { addDays, formatClock, formatDayLabel, formatDuration, formatHour } from "../format";
 import type { DayRow, SleepStageRow } from "../types";
 
 const STAGES = ["Awake", "REM", "Core", "Deep"] as const;
@@ -48,8 +48,8 @@ function toSegments(rows: SleepStageRow[]): Segment[] {
       night: r.logical_day,
       stage,
       level: STAGES.length - 1 - STAGES.indexOf(stage),
-      x1: hoursSinceNoon(r.logical_day, r.start_local),
-      x2: hoursSinceNoon(r.logical_day, r.end_local),
+      x1: hoursSinceNoon(addDays(r.logical_day, -1), r.start_local),
+      x2: hoursSinceNoon(addDays(r.logical_day, -1), r.end_local),
       startLocal: formatClock(r.start_local),
       endLocal: formatClock(r.end_local),
       secs: r.duration_secs,
@@ -123,7 +123,7 @@ function clockHours(local: string): number {
 }
 
 function averageBedAndWake(rows: SleepStageRow[]): { bed: number; wake: number } | null {
-  const sessions: Array<{ start: string; end: string; secs: number; night: string }> = [];
+  const sessions: Array<{ start: string; end: string; secs: number }> = [];
   for (const r of rows) {
     if (r.stage === "awake") continue;
     const last = sessions[sessions.length - 1];
@@ -131,11 +131,9 @@ function averageBedAndWake(rows: SleepStageRow[]): { bed: number; wake: number }
       if (r.end_local > last.end) last.end = r.end_local;
       last.secs += r.duration_secs;
     } else {
-      sessions.push({ start: r.start_local, end: r.end_local, secs: r.duration_secs, night: r.logical_day });
+      sessions.push({ start: r.start_local, end: r.end_local, secs: r.duration_secs });
     }
   }
-  const first = sessions[0];
-  if (first && first.start.slice(0, 10) === first.night && clockHours(first.start) < 12) sessions.shift();
   const main = sessions.filter((s) => s.secs >= 3 * 3600);
   if (main.length < 2) return null;
   const median = (vals: number[]) => {

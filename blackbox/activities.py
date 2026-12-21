@@ -5,12 +5,13 @@ import sqlite3
 from zoneinfo import ZoneInfo
 
 from .sources.base import fmt_duration
-from .tz import format_utc, logical_day_bounds, parse_utc
+from .tz import format_utc, logical_day_bounds, parse_utc, sleep_day_for_dt
 
 GAP_BREAK_SECS = 900.0
 BRIEF_INTERRUPTION_SECS = 300.0
 SLEEP_GAP_SECS = 3 * 3600.0
 SLEEP_LOOKAHEAD_HOURS = 12
+SLEEP_LOOKBACK_HOURS = 24
 
 
 def _subtract_intervals(
@@ -72,7 +73,8 @@ def _build_sleep_activities(
     day_str: str,
     day_start: datetime,
     day_end: datetime,
-) -> list[dict]:
+    tz: ZoneInfo,
+) -> tuple[list[dict], list[tuple[datetime, datetime]]]:
     lookahead_end = day_end + timedelta(hours=SLEEP_LOOKAHEAD_HOURS)
     rows = conn.execute(
         """
@@ -83,12 +85,12 @@ def _build_sleep_activities(
           AND start >= ? AND start < ?
         ORDER BY start ASC
         """,
-        (format_utc(day_start - timedelta(hours=SLEEP_LOOKAHEAD_HOURS)), format_utc(lookahead_end)),
+        (format_utc(day_start - timedelta(hours=SLEEP_LOOKBACK_HOURS)), format_utc(lookahead_end)),
     ).fetchall()
 
     sleep_rows = [r for r in rows if r["kind"] == "sleep"]
     if not sleep_rows:
-        return []
+        return [], []
 
     sessions: list[list[dict]] = []
     current: list[dict] = []
@@ -119,13 +121,16 @@ def _build_sleep_activities(
         sessions.append(current)
 
     activities: list[dict] = []
+    overlapping: list[tuple[datetime, datetime]] = []
     for sess in sessions:
         sleep_items = [x for x in sess if x["kind"] == "sleep"]
         if not sleep_items:
             continue
         sess_start = min(x["start_dt"] for x in sleep_items)
         sess_end = max(x["end_dt"] for x in sleep_items)
-        if not (day_start <= sess_start < day_end):
+        if sess_start < day_end and sess_end > day_start:
+            overlapping.append((sess_start, sess_end))
+        if sleep_day_for_dt(sess_end, tz) != day_str:
             continue
 
         stage_secs: dict[str, float] = defaultdict(float)
@@ -160,7 +165,7 @@ def _build_sleep_activities(
             "event_count": len(sess),
             "focused_secs": round(total_sleep, 2),
         })
-    return activities
+    return activities, overlapping
 
 
 def _build_workout_activities(events: list[dict], day_str: str) -> list[dict]:
@@ -409,11 +414,9 @@ def rebuild_day_activities(
     day_start, day_end = logical_day_bounds(day_str, tz, boundary_hour)
     events = _load_events(conn, day_start, day_end)
 
-    sleep_acts = _build_sleep_activities(conn, day_str, day_start, day_end)
+    sleep_acts, nights = _build_sleep_activities(conn, day_str, day_start, day_end, tz)
     workout_acts = _build_workout_activities(events, day_str)
-    measured = sorted(
-        [(s["start_dt"], s["end_dt"]) for s in sleep_acts + workout_acts]
-    )
+    measured = sorted(nights + [(s["start_dt"], s["end_dt"]) for s in workout_acts])
     note_acts = _build_note_activities(events, measured, day_str)
     blocked = sorted(measured + [(s["start_dt"], s["end_dt"]) for s in note_acts])
     activity_acts = _build_screen_activities(events, blocked, day_str, _tracked_intervals(conn, day_start, day_end))

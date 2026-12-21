@@ -82,32 +82,50 @@ def _nightly_sleep(db_conn, test_config, chunks, covered_until):
         rebuild_day_activities(db_conn, day, test_config.tz, 4)
 
 
-def _sleep_by_day(db_conn, ranged_end=None):
+def _sleep_by_day(db_conn, ranged=None):
     from blackbox.db import days_select
 
-    if ranged_end:
-        params = {"start": "2026-07-01", "end": ranged_end, "lo": "2026-06-30", "hi": "2026-07-05"}
+    if ranged:
+        params = {"start": ranged[0], "end": ranged[1], "lo": "2026-06-30", "hi": "2026-07-05"}
         rows = db_conn.execute(f"SELECT logical_day, sleep_secs FROM ({days_select(ranged=True)})", params)
     else:
         rows = db_conn.execute("SELECT logical_day, sleep_secs FROM v_days")
     return {r["logical_day"]: r["sleep_secs"] for r in rows}
 
 
-def test_a_night_counts_once_on_the_day_it_ends_including_going_back_to_sleep(db_conn, test_config):
+def test_a_night_counts_once_on_the_day_you_wake_up_including_going_back_to_sleep(db_conn, test_config):
     _nightly_sleep(
         db_conn, test_config,
         [(datetime(2026, 7, 2, 7, 0, tzinfo=UTC), 4), (datetime(2026, 7, 2, 13, 0, tzinfo=UTC), 2)],
         covered_until=datetime(2026, 7, 3, 12, 0, tzinfo=UTC),
     )
-    assert _sleep_by_day(db_conn) == {"2026-07-01": 6 * 3600, "2026-07-02": 0, "2026-07-03": None}
+    assert _sleep_by_day(db_conn) == {"2026-07-01": None, "2026-07-02": 6 * 3600, "2026-07-03": 0}
     assert db_conn.execute("SELECT COUNT(*) FROM activities WHERE category = 'sleep'").fetchone()[0] == 1
 
 
-def test_a_days_sleep_is_unknown_until_phone_data_reaches_past_the_end_of_the_day(db_conn, test_config):
+def test_a_night_that_ends_before_the_day_boundary_still_counts_for_the_wake_day(db_conn, test_config):
+    _nightly_sleep(
+        db_conn, test_config,
+        [(datetime(2026, 7, 2, 4, 0, tzinfo=UTC), 4.5)],
+        covered_until=datetime(2026, 7, 3, 12, 0, tzinfo=UTC),
+    )
+    assert _sleep_by_day(db_conn)["2026-07-02"] == 4.5 * 3600
+
+
+def test_an_afternoon_nap_counts_for_the_day_it_happens(db_conn, test_config):
+    _nightly_sleep(
+        db_conn, test_config,
+        [(datetime(2026, 7, 2, 20, 0, tzinfo=UTC), 1)],
+        covered_until=datetime(2026, 7, 3, 12, 0, tzinfo=UTC),
+    )
+    assert _sleep_by_day(db_conn)["2026-07-02"] == 3600
+
+
+def test_a_days_sleep_is_unknown_unless_phone_data_covers_the_night_before_it(db_conn, test_config):
     _nightly_sleep(
         db_conn, test_config,
         [(datetime(2026, 7, 2, 7, 0, tzinfo=UTC), 6)],
         covered_until=datetime(2026, 7, 2, 18, 0, tzinfo=UTC),
     )
-    assert _sleep_by_day(db_conn) == {"2026-07-01": 6 * 3600, "2026-07-02": None}
-    assert _sleep_by_day(db_conn, ranged_end="2026-07-01") == {"2026-07-01": 6 * 3600}
+    assert _sleep_by_day(db_conn) == {"2026-07-01": None, "2026-07-02": 6 * 3600}
+    assert _sleep_by_day(db_conn, ranged=("2026-07-02", "2026-07-02")) == {"2026-07-02": 6 * 3600}

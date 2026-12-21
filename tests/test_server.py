@@ -97,3 +97,21 @@ def test_changing_the_day_start_regroups_coverage_and_persists_settings(test_con
         assert settings["day_boundary_hour"] == 7
         assert settings["models"]["title"] == "other:model"
         assert hours_by_day() == {"2026-07-01": 23.0, "2026-07-02": 1.0}
+
+
+def test_dashboard_day_includes_a_night_that_started_the_evening_before(test_config):
+    conn = connect_rw(test_config.db_path)
+    init_db(conn, test_config.tz, 4)
+    with conn:
+        upsert_alias(conn, "apple_health_sleep", ensure_subject(conn, "Sleep", "sleep", "sleep"), "rule")
+    bed, wake = datetime(2026, 7, 2, 3, 0, tzinfo=UTC), datetime(2026, 7, 2, 14, 0, tzinfo=UTC)
+    events = [{"start": bed, "end": wake, "kind": "sleep", "identifier": "apple_health_sleep", "metadata": {"stage": "core"}}]
+    replace_window(conn, "iphone_health", bed, wake, events, [(bed, wake)], test_config.tz, 4)
+    for day in ("2026-07-01", "2026-07-02"):
+        rebuild_day_activities(conn, day, test_config.tz, 4)
+    conn.close()
+
+    with TestClient(create_app(test_config)) as client:
+        for day in ("2026-07-01", "2026-07-02"):
+            acts = client.get(f"/api/dashboard?start={day}&end={day}").json()["activities"]
+            assert [(a["logical_day"], a["category"]) for a in acts] == [("2026-07-02", "sleep")]

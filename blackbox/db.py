@@ -5,7 +5,7 @@ import re
 import sqlite3
 from zoneinfo import ZoneInfo
 
-from .tz import build_tz_transitions, format_utc, logical_day_for_dt, parse_utc, split_interval_by_logical_day
+from .tz import build_tz_transitions, format_utc, logical_day_for_dt, parse_utc, sleep_day_for_dt, split_interval_by_logical_day
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS tz_transitions (
@@ -179,10 +179,10 @@ def days_select(ranged: bool = False) -> str:
         events = f"(SELECT * FROM v_events WHERE start >= :lo AND start < :hi AND {in_range})"
         activities = f"(SELECT * FROM activities WHERE {in_range})"
         sleep = f"(SELECT * FROM v_activities WHERE {in_range})"
-        next_coverage = "(SELECT * FROM v_coverage WHERE logical_day BETWEEN date(:start, '+1 day') AND date(:end, '+1 day'))"
+        health_coverage = "(SELECT * FROM v_coverage WHERE logical_day BETWEEN date(:start, '-1 day') AND :end)"
     else:
         coverage, events, activities, sleep = "v_coverage", "v_events", "activities", "v_activities"
-        next_coverage = "v_coverage"
+        health_coverage = "v_coverage"
     return f"""
 WITH all_days AS (
     SELECT logical_day FROM {coverage}
@@ -203,8 +203,11 @@ cov AS (
     FROM {coverage}
     GROUP BY logical_day
 ),
-health_next AS (
-    SELECT DISTINCT logical_day FROM {next_coverage} WHERE source = 'iphone_health' AND covered_hours > 0
+health_days AS (
+    SELECT DISTINCT logical_day FROM {health_coverage} WHERE source = 'iphone_health' AND covered_hours > 0
+),
+night_known AS (
+    SELECT h.logical_day FROM health_days h JOIN health_days p ON p.logical_day = date(h.logical_day, '-1 day')
 ),
 sleep_seg AS (
     SELECT
@@ -281,7 +284,7 @@ SELECT
     ROUND(COALESCE(cov.iphone_social_covered_hours, 0), 2) AS iphone_social_covered_hours
 FROM all_days d
 LEFT JOIN cov ON cov.logical_day = d.logical_day
-LEFT JOIN health_next hn ON hn.logical_day = date(d.logical_day, '+1 day')
+LEFT JOIN night_known hn ON hn.logical_day = d.logical_day
 LEFT JOIN sleep_seg ss ON ss.logical_day = d.logical_day
 LEFT JOIN ev ON ev.logical_day = d.logical_day
 """
@@ -458,6 +461,8 @@ def replace_window(
                 (ev_start, ev_end, source, ev["kind"], ev["identifier"], meta_json),
             )
             ev_id = cur.lastrowid
+            if ev["kind"] == "sleep":
+                touched_days.add(sleep_day_for_dt(ev["end"], tz))
             fts_text = ev.get("fts_text")
             if fts_text:
                 day_str = logical_day_for_dt(ev["start"], tz, boundary_hour)

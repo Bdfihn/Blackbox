@@ -1,5 +1,6 @@
 import * as Plot from "@observablehq/plot";
 import {
+  addDays,
   CATEGORY_COLORS,
   formatClock,
   formatDayLabel,
@@ -100,24 +101,32 @@ export function renderTimelinePlot(
   container.innerHTML = "";
   const days = listDaysBetween(opts.startDay, opts.endDay);
 
+  const shown = new Set(days);
   const items: TimelineItem[] = [];
   for (const s of opts.activities) {
-    const x1 = toHourOffset(s.start_local, opts.boundaryHour);
-    const x2 = Math.min(24, x1 + Math.max(0.05, s.duration_secs / 3600));
-    items.push({
-      id: s.id,
-      day: s.logical_day,
-      x1,
-      x2,
-      category: s.category,
-      subject: s.main_subject,
-      title: s.title,
-      startLocal: s.start_local,
-      endLocal: s.end_local,
-      durationSecs: s.duration_secs,
-      focusedSecs: s.focused_secs,
-      sideRaw: s.side_subjects,
-    });
+    const start = toHourOffset(s.start_local, opts.boundaryHour);
+    const end = start + Math.max(0.05, s.duration_secs / 3600);
+    const firstRow = Number(s.start_local.slice(11, 13)) < opts.boundaryHour
+      ? addDays(s.start_local.slice(0, 10), -1)
+      : s.start_local.slice(0, 10);
+    for (let row = 0; row * 24 < end; row++) {
+      const day = addDays(firstRow, row);
+      if (!shown.has(day)) continue;
+      items.push({
+        id: s.id,
+        day,
+        x1: Math.max(0, start - row * 24),
+        x2: Math.min(24, end - row * 24),
+        category: s.category,
+        subject: s.main_subject,
+        title: s.title,
+        startLocal: s.start_local,
+        endLocal: s.end_local,
+        durationSecs: s.duration_secs,
+        focusedSecs: s.focused_secs,
+        sideRaw: s.side_subjects,
+      });
+    }
   }
 
   const uncovered = computeUncoveredBands(days, opts.coverage, opts.boundaryHour, opts.today);

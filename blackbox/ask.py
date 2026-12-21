@@ -39,7 +39,7 @@ SQLite Views (read-only; timestamps are UTC in start/end, local in start_local/e
      aw_covered_hours REAL, git_covered_hours REAL, claude_code_covered_hours REAL,
      agy_covered_hours REAL, iphone_health_covered_hours REAL, iphone_social_covered_hours REAL
    )
-   Note: A source's metrics are NULL (not 0) on days it did not cover. sleep_secs is the night's sleep starting on that logical_day.
+   Note: A source's metrics are NULL (not 0) on days it did not cover. sleep_secs is the sleep you woke up from on that logical_day (the night before it).
    The *_secs activity columns are whole-category totals (gaming_secs is every game together). For time on one game, app, site, or project, sum window rows: SUM(duration_secs) FROM v_events WHERE kind = 'window' AND subject = 'League of Legends'.
    Only window and note rows are the user's own time. ai_session rows are an AI agent working, often while the user did something else: report them as agent time, never add them to the user's time.
 
@@ -379,7 +379,7 @@ def _system_prompt(cfg: AppConfig) -> str:
         "Never guess or invent numbers. Always use the tools (run_sql, correlate, search_text) to inspect the user's SQLite views before answering.\n"
         "If a SQL query returns an error, inspect the error and call run_sql again with fixed SQL.\n"
         "For correlation questions (e.g. gaming vs sleep), use correlate(series_a_sql, series_b_sql, lag). "
-        "Note that sleep_secs in v_days already represents that night's sleep (starting on logical_day), so lag=0 tests same-night sleep and lag=1 tests next-night sleep. "
+        "Note that sleep_secs in v_days is the night before logical_day, so lag=0 tests the sleep before that day and lag=1 tests the sleep after it. "
         "Always report n, effect size (r), p-value, and state honestly when there is no reliable relationship.\n"
         "Keep your answer concise, factual, and mindful of partial coverage (covered_hours < 24 or NULL values).\n"
         "Write durations as hours and minutes (e.g. 2h 10m), never as seconds, and dates like Dec 14.\n"

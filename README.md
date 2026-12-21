@@ -47,12 +47,12 @@ Knowing the blind spots matters as much as the data, because they limit what any
 
 ## Data model
 
-Four layers, from raw to readable. Timestamps are stored in UTC. Views expose local time and a `logical_day` that starts at `day_boundary_hour` (07:00) in your timezone, so a night's sleep, even one that starts after midnight, belongs to the evening before it, and neither the UI nor the LLM does timezone math.
+Four layers, from raw to readable. Timestamps are stored in UTC. Views expose local time and a `logical_day` that starts at `day_boundary_hour` (07:00) in your timezone, so a late night stays on the day it started, and neither the UI nor the LLM does timezone math.
 
 - **Events** — the permanent archive: `(start, end, source, kind, identifier, metadata)`. `identifier` is whatever the source reported (process name, site, repo, phone number). `metadata` keeps every other field (window title, commit message, sleep stage). Never edited.
 - **Subjects** — what time is spent on: a game, a repo, a site, a person, sleep. Many identifiers map to one subject (`LeagueClient.exe` and `League of Legends.exe` are one game), and each subject has a type and a category. Known identifiers are matched by rule; the LLM proposes a subject once for each new one. Your edits (rename, merge, recategorize) override both and apply to all past events.
 - **Activities** — how a day divides up: continuous stretches of time with a main subject and side subjects, such as an afternoon of coding with chat and docs alongside. Rules set the boundaries: short interruptions don't break an activity, and long idle gaps and sleep do. The main subject is the one with the most focused time. The LLM only writes the activity's short title. Activities are rebuilt whenever their events or subjects change, except for titles you've edited.
-- **Days** — one row per logical day of computed measures: sleep timing and duration, focused time by category, commits, steps, resting HR, HRV, messages, and each source's covered hours. This is the unit for relationships. A measure is NULL on days its source didn't cover.
+- **Days** — one row per logical day of computed measures: the sleep you woke up from that day (the night before, as Apple Health counts it), focused time by category, commits, steps, resting HR, HRV, messages, and each source's covered hours. This is the unit for relationships. A measure is NULL on days its source didn't cover.
 
 Coverage — `(source, start, end)` intervals a source was observing — lives in its own table, so it can never be summed as activity. It doubles as the ingestion watermark.
 

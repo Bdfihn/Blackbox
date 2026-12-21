@@ -34,6 +34,10 @@ def logical_day_bounds(day_str: str, tz: ZoneInfo, boundary_hour: int = 4) -> tu
     return start_local.astimezone(UTC), end_local.astimezone(UTC)
 
 
+def sleep_day_for_dt(wake: datetime, tz: ZoneInfo) -> str:
+    return wake.astimezone(tz).date().isoformat()
+
+
 def logical_day_for_dt(dt: datetime, tz: ZoneInfo, boundary_hour: int = 4) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
