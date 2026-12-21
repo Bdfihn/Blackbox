@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from blackbox.activities import rebuild_day_activities
 from blackbox.db import connect_rw, init_db, replace_window
-from blackbox.gaps import open_gaps, place_segments, resolve_clock, save_answer, seed_activity_subjects
+from blackbox.gaps import named_subjects, open_gaps, place_segments, resolve_clock, save_answer, seed_activity_subjects
 from blackbox.llm import OllamaGateway
 from blackbox.server import create_app
 from blackbox.subjects import ensure_subject, resolve_unseen_identifiers, update_subject, upsert_alias
@@ -229,3 +229,71 @@ def test_an_answer_that_names_a_tracked_subject_counts_toward_it(test_config, mo
         subjects = {t["subject"]: t["total_secs"] for t in dash["subject_totals"]}
         assert subjects["YouTube"] == 9000.0
         assert "Watching" not in subjects
+
+
+def test_a_short_name_offers_a_subject_only_when_it_is_unambiguous(db_conn):
+    with db_conn:
+        for name, category in [
+            ("League of Legends", "gaming"), ("League of Legends Wiki", "gaming"),
+            ("Google Maps", "browsing"), ("Google Docs", "productivity"), ("YouTube", "media"),
+        ]:
+            ensure_subject(db_conn, name, "app", category)
+        ensure_subject(db_conn, "Sam Lee", "contact", "communication")
+
+    def offered(text):
+        return [s["name"] for s in named_subjects(db_conn, text)]
+
+    assert offered("played league after dinner") == ["League of Legends"]
+    assert offered("looked something up on google") == []
+    assert offered("used google maps on the way") == ["Google Maps"]
+    assert offered("youtube with sam") == ["YouTube"]
+
+
+def _night(conn, tz, bed: float, wake: float) -> None:
+    with conn:
+        upsert_alias(conn, "apple_health_sleep", ensure_subject(conn, "Sleep", "sleep", "sleep"), "rule")
+    replace_window(
+        conn, "iphone_health", _at(bed), _at(wake),
+        [{"start": _at(bed), "end": _at(wake), "kind": "sleep", "identifier": "apple_health_sleep", "metadata": {"stage": "core"}}],
+        [(_at(bed), _at(wake))], tz, 4,
+    )
+
+
+def test_the_morning_after_an_early_wake_is_asked_about_once_sleep_data_arrives(db_conn, test_config):
+    tz = test_config.tz
+    _windows(db_conn, tz, [(15, 16)])
+    _night(db_conn, tz, 4, 8.5)
+    _rebuild(db_conn, tz)
+
+    gaps = open_gaps(db_conn, tz, 4, _at(15 + 72))
+    assert [(g["start_local"], g["end_local"]) for g in gaps] == [("2026-07-01T03:30:00", "2026-07-01T10:00:00")]
+
+
+def test_a_stretch_from_waking_into_the_next_day_is_not_asked_about(db_conn, test_config):
+    tz = test_config.tz
+    _windows(db_conn, tz, [(39, 40)])
+    _night(db_conn, tz, 4, 8.5)
+    _rebuild(db_conn, tz)
+
+    assert open_gaps(db_conn, tz, 4, _at(41)) == []
+
+
+def test_photos_bring_back_an_older_unanswered_gap_until_it_is_answered(db_conn, test_config):
+    tz = test_config.tz
+    _windows(db_conn, tz, [(15, 15.5), (18, 18.5)])
+    _rebuild(db_conn, tz)
+    later = _at(18 + 96)
+    assert open_gaps(db_conn, tz, 4, later) == []
+
+    photo = "11111111-1111-1111-1111-111111111111"
+    replace_window(
+        db_conn, "iphone_photos", _at(12), _at(24),
+        [{"start": _at(16.5), "end": _at(16.5), "kind": "photo", "identifier": "Space Center Houston",
+          "metadata": {"photo_id": photo, "place": "Space Center Houston", "video": False}}],
+        [(_at(12), _at(24))], tz, 4,
+    )
+    gaps = open_gaps(db_conn, tz, 4, later)
+    assert [g["photos"] for g in gaps] == [[{"id": photo, "time_local": "2026-07-01T11:30:00", "place": "Space Center Houston"}]]
+
+    save_answer(db_conn, _at(15.5), _at(18), "", [], tz, 4)
+    assert open_gaps(db_conn, tz, 4, later) == []

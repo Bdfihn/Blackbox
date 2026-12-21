@@ -4,6 +4,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import weakref
 
 APPLE_EPOCH = datetime(2001, 1, 1, tzinfo=timezone.utc)
 
@@ -32,6 +33,24 @@ def find_backup(backup_paths: tuple[str, ...] | list[str]) -> tuple[str, str, da
         return None
     mtime, best_root, best_udid = max(candidates, key=lambda c: c[0])
     return best_root, best_udid, datetime.fromtimestamp(mtime, tz=timezone.utc)
+
+
+def open_backup(udid: str, password: str, backuproot: str):
+    from iOSbackup import iOSbackup
+
+    backup = iOSbackup(udid=udid, cleartextpassword=password, backuproot=backuproot)
+    manifest = getattr(backup, "manifestDB", None)
+    if manifest:
+        weakref.finalize(backup, _remove_sqlite_side_files, manifest)
+    return backup
+
+
+def _remove_sqlite_side_files(db_path: str) -> None:
+    for suffix in ("-wal", "-shm", "-journal"):
+        try:
+            os.remove(db_path + suffix)
+        except OSError:
+            pass
 
 
 @contextmanager

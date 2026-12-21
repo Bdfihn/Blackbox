@@ -45,6 +45,10 @@ class AppConfig:
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
 
+    @property
+    def photos_dir(self) -> Path:
+        return Path(self.db_path).parent / "photos"
+
 
 def load_config(config_path: str | Path | None = None) -> AppConfig:
     path = Path(config_path or os.getenv("BLACKBOX_CONFIG", "/app/config.toml"))

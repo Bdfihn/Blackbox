@@ -116,8 +116,15 @@ export interface EventRow {
   counted_secs: number;
 }
 
+export interface PhotoRef {
+  id: string;
+  time_local: string;
+  place: string;
+}
+
 export interface ActivityDetail extends ActivityRow {
   events: EventRow[];
+  photos: PhotoRef[];
 }
 
 export interface HealthInfo {
@@ -234,6 +241,7 @@ export interface Gap {
   start_local: string;
   end_local: string;
   text: string;
+  photos: PhotoRef[];
 }
 
 export interface GapSegment {

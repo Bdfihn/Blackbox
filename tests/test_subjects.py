@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from blackbox.db import display_name, replace_window
-from blackbox.subjects import reassign_alias, resolve_unseen_identifiers, update_subject
+from blackbox.subjects import ensure_subject, reassign_alias, resolve_unseen_identifiers, update_subject, upsert_alias
 from blackbox.tz import UTC
 
 
@@ -147,3 +147,21 @@ def test_moving_an_identifier_rebuilds_past_activities_and_shows_in_subject_deta
     rebuild_day_activities(db_conn, "2026-07-01", tz, 4)
     assert db_conn.execute("SELECT main_subject_id FROM v_activities").fetchone()[0] == right
     assert subject_detail(db_conn, wrong, "2026-07-01", "2026-07-01")["activities"] == []
+
+
+def test_a_photo_place_never_joins_a_same_named_app_or_site(db_conn, test_config):
+    with db_conn:
+        upsert_alias(db_conn, "Home", ensure_subject(db_conn, "Cypress", "site", "browsing"), "llm")
+    at = datetime(2026, 7, 1, 18, 0, tzinfo=UTC)
+    photos = [
+        {"start": at, "end": at, "kind": "photo", "identifier": f"place:{place}", "metadata": {}}
+        for place in ("Home", "Cypress")
+    ]
+    replace_window(db_conn, "iphone_photos", at, at.replace(hour=19), photos, [], test_config.tz, 4)
+    resolve_unseen_identifiers(db_conn, None)
+
+    rows = db_conn.execute(
+        "SELECT a.identifier, s.name, s.type FROM aliases a JOIN subjects s ON s.id = a.subject_id "
+        "WHERE a.identifier LIKE 'place:%' ORDER BY a.identifier"
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [("place:Cypress", "Cypress (place)", "place"), ("place:Home", "Home", "place")]

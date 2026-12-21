@@ -18,9 +18,10 @@ from .activities import get_activity_detail
 from .ask import DailySuggestions, stream_ask
 from .config import MODEL_ROLES, AppConfig, load_config, with_overrides
 from .db import connect_ro, connect_rw, days_select, init_db, read_settings, regroup_days, write_settings
-from .gaps import activity_subjects, open_gaps, place_segments, reviewed_segments, save_answer, seed_activity_subjects
+from .gaps import activity_subjects, open_gaps, photos_between, place_segments, reviewed_segments, save_answer, seed_activity_subjects
 from .llm import OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
+from .sources.iphone_photos import valid_photo_id
 from .subjects import list_subjects, reassign_alias, subject_detail, update_subject
 from .tz import UTC, format_utc, logical_day_bounds, logical_day_for_dt, parse_utc
 
@@ -319,11 +320,21 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
         conn = connect_ro(config.db_path)
         try:
             detail = get_activity_detail(conn, activity_id)
+            if detail:
+                found = photos_between(conn, parse_utc(detail["start"]), parse_utc(detail["end"]), config.tz)
+                detail["photos"] = [{k: p[k] for k in ("id", "time_local", "place")} for p in found]
         finally:
             conn.close()
         if not detail:
             raise HTTPException(status_code=404, detail="Activity not found")
         return detail
+
+    @app.get("/api/photos/{photo_id}.jpg")
+    def photo_thumbnail(photo_id: str):
+        path = config.photos_dir / f"{photo_id}.jpg"
+        if not valid_photo_id(photo_id) or not path.is_file():
+            raise HTTPException(status_code=404, detail="Photo not found")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
     @app.patch("/api/activities/{activity_id}")
     def patch_activity(activity_id: int, body: ActivityPatch):

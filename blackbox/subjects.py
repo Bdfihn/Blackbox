@@ -86,6 +86,8 @@ def _deterministic_classification(identifier: str, sources: set[str], kinds: set
         return (identifier, "contact", "communication")
     if {"commit", "ai_session"} & kinds:
         return (identifier, "project", "coding")
+    if kinds == {"photo"} and identifier.startswith("place:"):
+        return (identifier.removeprefix("place:"), "place", "offline")
     return None
 
 
@@ -130,6 +132,9 @@ def resolve_unseen_identifiers(conn: sqlite3.Connection, llm=None, on_batch=None
         rule_match = _deterministic_classification(identifier, sources, kinds)
         if rule_match:
             name, etype, cat = rule_match
+            taken = conn.execute("SELECT type FROM subjects WHERE name = ?", (name,)).fetchone()
+            if etype == "place" and taken and taken["type"] != "place":
+                name = f"{name} (place)"
             with conn:
                 subject_id = ensure_subject(conn, name, etype, cat)
                 upsert_alias(conn, identifier, subject_id, proposed_by="rule", confidence=1.0)

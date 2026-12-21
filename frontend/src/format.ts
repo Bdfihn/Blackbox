@@ -22,6 +22,7 @@ export const CATEGORIES = [
   "productivity",
   "health",
   "sleep",
+  "place",
   "offline",
   "system",
   "other",
@@ -38,6 +39,7 @@ export const SUBJECT_TYPES = [
   "contact",
   "health",
   "sleep",
+  "place",
   "other",
 ];
 

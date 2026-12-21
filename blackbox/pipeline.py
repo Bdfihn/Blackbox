@@ -15,15 +15,18 @@ from .sources import (
     ClaudeCodeSource,
     GitSource,
     IPhoneHealthSource,
+    IPhonePhotosSource,
     IPhoneSocialSource,
     find_backup,
+    open_backup,
+    prune_thumbnails,
 )
 from .tz import UTC, format_utc, logical_day_bounds, logical_day_for_dt, parse_utc
 
 log = logging.getLogger(__name__)
 
 PC_SOURCES = frozenset({"activitywatch", "git", "claude_code", "agy"})
-IPHONE_SOURCES = frozenset({"iphone_health", "iphone_social"})
+IPHONE_SOURCES = frozenset({"iphone_health", "iphone_social", "iphone_photos"})
 
 
 class Pipeline:
@@ -112,16 +115,13 @@ class Pipeline:
             if backup_info:
                 backuproot, udid, backup_ts = backup_info
                 try:
-                    from iOSbackup import iOSbackup as IOSBackup
-                    backup = IOSBackup(
-                        udid=udid,
-                        cleartextpassword=self._cfg.iphone_backup_password,
-                        backuproot=backuproot,
-                    )
+                    backup = open_backup(udid, self._cfg.iphone_backup_password, backuproot)
                     if only is None or "iphone_health" in only:
                         sources.append(IPhoneHealthSource(backup, backup_ts=backup_ts))
                     if only is None or "iphone_social" in only:
                         sources.append(IPhoneSocialSource(backup, self._cfg.self_phone, backup_ts=backup_ts))
+                    if only is None or "iphone_photos" in only:
+                        sources.append(IPhonePhotosSource(backup, self._cfg.photos_dir, backup_ts=backup_ts))
                 except Exception as exc:
                     log.warning("iPhone backup init failed: %s", exc)
         return sources
@@ -151,6 +151,12 @@ class Pipeline:
                     self._cfg.tz,
                     self._cfg.day_boundary_hour,
                 )
+                if source.name == IPhonePhotosSource.name:
+                    keep = {r[0] for r in conn.execute(
+                        "SELECT json_extract(metadata, '$.photo_id') FROM events WHERE source = ? AND kind = 'photo'",
+                        (source.name,),
+                    )}
+                    prune_thumbnails(self._cfg.photos_dir, keep)
             finally:
                 conn.close()
         self.status[source.name] = {
@@ -217,6 +223,9 @@ class Pipeline:
             conn = connect_rw(self._cfg.db_path)
             try:
                 wm = get_watermark(conn, src.name)
+                if getattr(src, "refresh_from_start", False):
+                    first = conn.execute("SELECT MIN(start) FROM coverage WHERE source != ?", (src.name,)).fetchone()[0]
+                    wm = parse_utc(first) if first else None
             finally:
                 conn.close()
             win_start = wm if wm else default_start

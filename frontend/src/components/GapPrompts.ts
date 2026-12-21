@@ -1,6 +1,7 @@
 import { answerGap, draftGap, fetchGaps } from "../api";
 import { CATEGORY_COLORS, escapeHtml, formatClock, formatDuration } from "../format";
 import type { Gap, GapActivity, GapSegment } from "../types";
+import { photoStripHtml } from "./PhotoStrip";
 
 const POLL_MS = 60_000;
 const CHEVRON = `<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -162,6 +163,7 @@ export class GapPrompts {
     return `
       <div class="away-item" data-gap="${escapeHtml(gapKey(g))}">
         ${when}
+        ${photoStripHtml(g.photos)}
         ${body}
         ${st.error ? `<div class="away-error">${escapeHtml(st.error)}</div>` : ""}
       </div>`;

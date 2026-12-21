@@ -612,7 +612,7 @@ def get_activity_detail(conn: sqlite3.Connection, activity_id: int) -> dict | No
         SELECT id, start, end, start_local, end_local, duration_secs, source, kind, identifier,
                subject_id, subject, category, metadata
         FROM v_events
-        WHERE start < ? AND end >= ?
+        WHERE start < ? AND end >= ? AND kind != 'photo'
         ORDER BY start ASC
         """,
         (act["end"], act["start"]),

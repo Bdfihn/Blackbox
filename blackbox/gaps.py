@@ -6,10 +6,11 @@ from zoneinfo import ZoneInfo
 
 from .db import replace_window
 from .subjects import ensure_subject, upsert_alias
-from .tz import format_utc, logical_day_for_dt, parse_utc
+from .tz import format_utc, logical_day_for_dt, parse_utc, sleep_day_for_dt
 
 GAP_MIN_SECS = 3600.0
 GAP_LOOKBACK = timedelta(hours=48)
+LATE_EVIDENCE_LOOKBACK = timedelta(days=7)
 GUESS_ROUND_SECS = 300
 ANSWER_KINDS = ("note", "note_skipped")
 DEFAULT_MINUTES = 30
@@ -36,40 +37,57 @@ def _local(dt: datetime, tz: ZoneInfo) -> str:
 
 def open_gaps(conn: sqlite3.Connection, tz: ZoneInfo, boundary_hour: int, now: datetime) -> list[dict]:
     since = now - GAP_LOOKBACK
+    late_since = now - LATE_EVIDENCE_LOOKBACK
     rows = conn.execute(
-        "SELECT start, end FROM activities WHERE end > ? ORDER BY start",
-        (format_utc(since - timedelta(days=7)),),
+        "SELECT start, end, category FROM activities WHERE end > ? ORDER BY start",
+        (format_utc(late_since - timedelta(days=7)),),
     ).fetchall()
     notes = conn.execute(
         "SELECT start, end, kind, metadata FROM v_events WHERE source = 'note' AND end > ?",
-        (format_utc(since - timedelta(days=1)),),
+        (format_utc(late_since - timedelta(days=1)),),
     ).fetchall()
+    photos = photos_between(conn, late_since - timedelta(days=1), now, tz)
     answered = [(parse_utc(r["start"]), parse_utc(r["end"])) for r in notes if r["kind"] in ANSWER_KINDS]
     drafts = [r for r in notes if r["kind"] == "note_draft"]
     gaps: list[dict] = []
     prev_end: datetime | None = None
+    woke = False
     for r in rows:
         start, end = parse_utc(r["start"]), parse_utc(r["end"])
-        if (
-            prev_end is not None
-            and start >= since
-            and (start - prev_end).total_seconds() >= GAP_MIN_SECS
-            and logical_day_for_dt(prev_end, tz, boundary_hour) == logical_day_for_dt(start, tz, boundary_hour)
-            and not any(s < start and e > prev_end for s, e in answered)
-        ):
-            draft = next(
-                (d for d in drafts if parse_utc(d["start"]) < start and parse_utc(d["end"]) > prev_end),
-                None,
-            )
-            gaps.append({
-                "start": format_utc(prev_end),
-                "end": format_utc(start),
-                "start_local": _local(prev_end, tz),
-                "end_local": _local(start, tz),
-                "text": _meta(draft).get("text", "") if draft else "",
-            })
-        prev_end = end if prev_end is None else max(prev_end, end)
+        if prev_end is not None and (start - prev_end).total_seconds() >= GAP_MIN_SECS:
+            day = logical_day_for_dt(start, tz, boundary_hour)
+            one_day = logical_day_for_dt(prev_end, tz, boundary_hour) == day or (woke and sleep_day_for_dt(prev_end, tz) == day)
+            inside = [p for p in photos if prev_end <= p["at"] < start]
+            recent = start >= (late_since if woke or inside else since)
+            if one_day and recent and not any(s < start and e > prev_end for s, e in answered):
+                draft = next(
+                    (d for d in drafts if parse_utc(d["start"]) < start and parse_utc(d["end"]) > prev_end),
+                    None,
+                )
+                gaps.append({
+                    "start": format_utc(prev_end),
+                    "end": format_utc(start),
+                    "start_local": _local(prev_end, tz),
+                    "end_local": _local(start, tz),
+                    "text": _meta(draft).get("text", "") if draft else "",
+                    "photos": [{k: p[k] for k in ("id", "time_local", "place")} for p in inside],
+                })
+        if prev_end is None or end > prev_end:
+            prev_end, woke = end, r["category"] == "sleep"
     return gaps
+
+
+def photos_between(conn: sqlite3.Connection, start: datetime, end: datetime, tz: ZoneInfo) -> list[dict]:
+    rows = conn.execute(
+        "SELECT start, metadata FROM events WHERE source = 'iphone_photos' AND kind = 'photo' AND start >= ? AND start < ? ORDER BY start",
+        (format_utc(start), format_utc(end)),
+    ).fetchall()
+    out = []
+    for r in rows:
+        meta = _meta(r)
+        at = parse_utc(r["start"])
+        out.append({"id": meta.get("photo_id", ""), "at": at, "time_local": _local(at, tz), "place": meta.get("place", "")})
+    return [p for p in out if p["id"]]
 
 
 def _meta(row) -> dict:
@@ -189,12 +207,27 @@ def named_subjects(conn: sqlite3.Connection, text: str) -> list[dict]:
     words = text.casefold()
     if not words.strip():
         return []
+    subjects = conn.execute(
+        "SELECT name, category FROM subjects WHERE type NOT IN ('activity', 'contact') AND length(name) >= 3 ORDER BY name"
+    ).fetchall()
+    said = lambda phrase: re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", words) is not None
+    picked = {r["name"]: r for r in subjects if said(r["name"].casefold())}
+    families: dict[str, list] = {}
+    for r in subjects:
+        first = re.match(r"\w+", r["name"].casefold())
+        if first and len(first.group()) >= 4 and " " in r["name"]:
+            families.setdefault(first.group(), []).append(r)
+    for word, family in families.items():
+        root = min(family, key=lambda r: len(r["name"]))
+        if said(word) and all(r["name"].casefold().startswith(root["name"].casefold()) for r in family):
+            picked.setdefault(root["name"], root)
     return [
-        {"name": r["name"], "category": r["category"], "covers": "they named this, so use it for what they did with it"}
-        for r in conn.execute(
-            "SELECT name, category FROM subjects WHERE type NOT IN ('activity', 'contact') AND length(name) >= 3 ORDER BY name"
-        )
-        if re.search(rf"(?<!\w){re.escape(r['name'].casefold())}(?!\w)", words)
+        {
+            "name": r["name"],
+            "category": r["category"],
+            "covers": "they named this, so use it for what they did with it" if said(r["name"].casefold()) else "",
+        }
+        for r in sorted(picked.values(), key=lambda r: r["name"])
     ]
 
 

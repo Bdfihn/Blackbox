@@ -34,6 +34,7 @@ The data will sometimes be wrong: a video left playing, a launcher counted as a 
 | Claude Code | transcript files on disk | Sessions, summarized by a local LLM |
 | Antigravity | transcript files on disk | Sessions, summarized by a local LLM |
 | iPhone | local iOS backup | Sleep stages, hourly steps, resting HR, HRV, workouts, calls, and texts |
+| iPhone Photos | local iOS backup | Photos you took with the camera: when, Apple's place name, and a thumbnail. They explain time away from the PC and never add time |
 
 Each source is an adapter that returns events and coverage for a time window. Adding a source means writing one adapter.
 

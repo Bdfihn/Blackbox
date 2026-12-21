@@ -8,6 +8,7 @@ import {
 } from "../api";
 import { CATEGORIES, CATEGORY_COLORS, SUBJECT_TYPES, escapeHtml, formatClock, formatDuration } from "../format";
 import type { ActivityDetail, EventRow, SubjectDetail, SubjectSummary } from "../types";
+import { photoStripHtml } from "./PhotoStrip";
 
 export interface DrawerRange {
   start: string;
@@ -303,6 +304,8 @@ export async function openActivityDrawer(
       </div>
       ${hiddenMix ? `<div class="run-detail">${hiddenMix} more under a minute</div>` : ""}
     </section>
+
+    ${detail.photos.length ? `<section><div class="drawer-section">Photos</div>${photoStripHtml(detail.photos)}</section>` : ""}
 
     <section>
       <div class="drawer-section">What happened</div>
