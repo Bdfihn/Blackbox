@@ -8,7 +8,7 @@ import {
   updateSubject,
 } from "../api";
 import { CATEGORIES, CATEGORY_COLORS, SUBJECT_TYPES, escapeHtml, formatClock, formatDuration } from "../format";
-import type { ActivityDetail, EventRow, SubjectActivity, SubjectDetail, SubjectSummary } from "../types";
+import type { ActivityDetail, EventRow, SubjectDetail, SubjectStretch, SubjectSummary } from "../types";
 import { photoStripHtml } from "./PhotoStrip";
 
 export interface DrawerRange {
@@ -150,7 +150,7 @@ function foldBlips(runs: Run[]): Run[] {
   for (const run of runs) {
     const last = out[out.length - 1];
     const isBlip = SOCIAL_KINDS.has(run.kind) || (run.secs > 0 && run.secs < BLIP_SECS);
-    if (last && isBlip && last.secs > 0) {
+    if (last && isBlip && last.secs >= BLIP_SECS) {
       if (run.subject === last.subject) absorb(last, run);
       else addAside(last, run.subject, { secs: run.secs, count: run.count, kind: run.kind });
       continue;
@@ -445,26 +445,24 @@ export async function openSubjectDrawer(
     return;
   }
 
-  const activities = [...detail.activities];
-  if (focus && !activities.some((a) => a.id === focus.id)) {
-    activities.unshift({
-      id: focus.id,
-      logical_day: focus.logical_day,
+  const stretches = [...detail.stretches];
+  if (focus && !stretches.some((st) => st.activity_id === focus.id)) {
+    stretches.unshift({
+      start: focus.start,
       start_local: focus.start_local,
       end_local: focus.end_local,
+      secs: focus.focused_secs,
       title: focus.title,
-      title_source: focus.title_source,
-      focused_secs: focus.focused_secs,
-      own_secs: focus.focused_secs,
-      main_subject: focus.main_subject,
-      role: "main",
+      activity_id: focus.id,
     });
   }
-  const rangeSecs = detail.identifiers.reduce((sum, i) => sum + i.range_secs, 0);
+  const totalSecs = detail.stretches.reduce((sum, st) => sum + st.secs, 0);
   const minorCount = detail.identifiers.filter((ident, i) => !(ident.range_secs >= 60 || i < 3)).length;
-  const isBrief = (a: SubjectActivity) => a.role === "side" && a.own_secs < 60 && a.id !== focus?.id;
-  const briefCount = activities.filter(isBrief).length;
+  const focusIndex = focus ? stretches.findIndex((st) => st.activity_id === focus.id) : -1;
+  const isBrief = (st: SubjectStretch, i: number) => st.secs < 60 && i !== focusIndex;
+  const briefCount = stretches.filter(isBrief).length;
   const rangeText = range.start === range.end ? range.start : `${range.start} to ${range.end}`;
+  const multiDay = range.start !== range.end;
   const reload = () => {
     onChanged();
     void openSubjectDrawer(subjectId, range, onChanged);
@@ -479,58 +477,59 @@ export async function openSubjectDrawer(
   drawer.innerHTML = `
     ${header(
       `${dot(detail.category)}${escapeHtml(detail.name)}`,
-      `${formatDuration(rangeSecs)} from ${rangeText}`,
-      ""
+      `${formatDuration(totalSecs)} on ${rangeText}`,
+      `<button class="btn" data-edit>Edit</button>`
     )}
-    <div class="drawer-row" style="flex-wrap:wrap">
-      <input type="text" data-name value="${escapeHtml(detail.name)}" style="flex:1;min-width:140px">
-      <select data-type>${SUBJECT_TYPES.map((t) => `<option ${t === detail.type ? "selected" : ""}>${t}</option>`).join("")}</select>
-      <select data-category>${CATEGORIES.map((c) => `<option ${c === detail.category ? "selected" : ""}>${c}</option>`).join("")}</select>
-      <button class="btn" data-save>Save</button>
+    <div class="subject-settings" data-settings hidden>
+      <div class="drawer-row" style="flex-wrap:wrap">
+        <input type="text" data-name value="${escapeHtml(detail.name)}" style="flex:1;min-width:140px">
+        <select data-type>${SUBJECT_TYPES.map((t) => `<option ${t === detail.type ? "selected" : ""}>${t}</option>`).join("")}</select>
+        <select data-category>${CATEGORIES.map((c) => `<option ${c === detail.category ? "selected" : ""}>${c}</option>`).join("")}</select>
+        <button class="btn" data-save>Save</button>
+      </div>
+      <section>
+        <div class="drawer-section">Counted as ${escapeHtml(detail.name)}</div>
+        <div class="ident-list">
+          ${detail.identifiers
+            .map(
+              (ident, i) => `
+            <div class="ident" ${ident.range_secs >= 60 || i < 3 ? "" : `data-group="idents" hidden`}>
+              <div class="ident-main">
+                <code class="clip" title="${escapeHtml(ident.identifier)}">${escapeHtml(ident.identifier)}</code>
+                ${ident.titles.map((t) => `<span class="run-detail clip" title="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join("")}
+              </div>
+              <span class="num muted">${
+                ident.range_secs >= 60 ? formatDuration(ident.range_secs) : ident.range_secs > 0 ? "<1m" : "not in range"
+              }</span>
+              <select class="ident-move" data-ident="${i}">${moveOptions(subjects, detail.id)}</select>
+            </div>`
+            )
+            .join("")}
+          ${toggle("idents", minorCount)}
+        </div>
+      </section>
     </div>
 
     <section>
-      <div class="ident-list">
-        ${detail.identifiers
-          .map(
-            (ident, i) => `
-          <div class="ident" ${ident.range_secs >= 60 || i < 3 ? "" : `data-group="idents" hidden`}>
-            <div class="ident-main">
-              <code class="clip" title="${escapeHtml(ident.identifier)}">${escapeHtml(ident.identifier)}</code>
-              ${ident.titles.map((t) => `<span class="run-detail clip" title="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join("")}
-            </div>
-            <span class="num muted">${
-              ident.range_secs >= 60 ? formatDuration(ident.range_secs) : ident.range_secs > 0 ? "<1m" : "not in range"
-            }</span>
-            <select class="ident-move" data-ident="${i}">${moveOptions(subjects, detail.id)}</select>
-          </div>`
-          )
-          .join("")}
-        ${toggle("idents", minorCount)}
-      </div>
-    </section>
-
-    <section>
-      <div class="drawer-section">Activities</div>
       <div class="run-list">
         ${
-          activities.length
-            ? activities
+          stretches.length
+            ? stretches
                 .map(
-                  (a) => `
-          <div ${isBrief(a) ? `data-group="brief" hidden` : ""}>
-            <button class="run run-link" data-activity="${a.id}" aria-expanded="false">
-              <span class="run-time">${a.logical_day.slice(5)} ${formatClock(a.start_local)}</span>
-              <span class="run-main"><span>${escapeHtml(a.title)}</span>${
-                    a.role === "side" ? `<span class="run-detail">during ${escapeHtml(a.main_subject)}</span>` : ""
+                  (st, i) => `
+          <div ${isBrief(st, i) ? `data-group="brief" hidden` : ""}>
+            <button class="run run-link" data-stretch="${i}" ${st.activity_id == null ? "disabled" : ""} aria-expanded="false">
+              <span class="run-time">${multiDay ? `${st.start_local.slice(5, 10)} ` : ""}${formatClock(st.start_local)}${
+                    st.secs >= 60 ? `–${formatClock(st.end_local)}` : ""
                   }</span>
-              <span class="num muted">${a.own_secs >= 60 ? formatDuration(a.own_secs) : "<1m"}</span>
+              <span class="run-main"><span class="clip">${escapeHtml(st.title || detail.name)}</span></span>
+              <span class="num muted">${st.secs >= 60 ? formatDuration(st.secs) : "<1m"}</span>
             </button>
-            <div class="activity-body" data-body="${a.id}" hidden></div>
+            <div class="activity-body" data-body="${i}" hidden></div>
           </div>`
                 )
                 .join("")
-            : `<div class="empty-msg">None</div>`
+            : `<div class="empty-msg">Nothing on ${rangeText}</div>`
         }
         ${toggle("brief", briefCount)}
       </div>
@@ -538,6 +537,10 @@ export async function openSubjectDrawer(
   `;
 
   drawer.querySelector("[data-close]")?.addEventListener("click", close);
+  drawer.querySelector("[data-edit]")?.addEventListener("click", () => {
+    const settings = drawer.querySelector("[data-settings]") as HTMLElement;
+    settings.hidden = !settings.hidden;
+  });
   wireToggles(drawer);
   drawer.querySelector("[data-save]")?.addEventListener("click", async () => {
     const name = (drawer.querySelector("[data-name]") as HTMLInputElement).value.trim();
@@ -563,19 +566,21 @@ export async function openSubjectDrawer(
     })
   );
   const expand = (btn: HTMLElement, loaded?: ActivityDetail) => {
-    const id = Number(btn.dataset.activity);
-    const body = drawer.querySelector(`[data-body="${id}"]`) as HTMLElement;
+    const i = Number(btn.dataset.stretch);
+    const activityId = stretches[i].activity_id;
+    if (activityId == null) return;
+    const body = drawer.querySelector(`[data-body="${i}"]`) as HTMLElement;
     const open = btn.getAttribute("aria-expanded") !== "true";
     btn.setAttribute("aria-expanded", String(open));
     body.hidden = !open;
     if (open && !body.childElementCount) {
       body.innerHTML = `<div class="empty-msg">Loading...</div>`;
-      void expandActivity(body, id, ctx, true, loaded);
+      void expandActivity(body, activityId, ctx, true, loaded);
     }
   };
-  drawer.querySelectorAll<HTMLElement>("[data-activity]").forEach((btn) => btn.addEventListener("click", () => expand(btn)));
-  if (focus) {
-    const btn = drawer.querySelector(`[data-activity="${focus.id}"]`) as HTMLElement;
+  drawer.querySelectorAll<HTMLElement>("[data-stretch]").forEach((btn) => btn.addEventListener("click", () => expand(btn)));
+  if (focus && focusIndex >= 0) {
+    const btn = drawer.querySelector(`[data-stretch="${focusIndex}"]`) as HTMLElement;
     expand(btn, focus);
     btn.scrollIntoView({ block: "start" });
   }

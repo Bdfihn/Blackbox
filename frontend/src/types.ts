@@ -196,17 +196,13 @@ export interface SubjectIdentifier {
   titles: string[];
 }
 
-export interface SubjectActivity {
-  id: number;
-  logical_day: string;
+export interface SubjectStretch {
+  start: string;
   start_local: string;
   end_local: string;
+  secs: number;
   title: string;
-  title_source: string;
-  focused_secs: number;
-  own_secs: number;
-  main_subject: string;
-  role: "main" | "side";
+  activity_id: number | null;
 }
 
 export interface SubjectDetail {
@@ -215,7 +211,7 @@ export interface SubjectDetail {
   type: string;
   category: string;
   identifiers: SubjectIdentifier[];
-  activities: SubjectActivity[];
+  stretches: SubjectStretch[];
 }
 
 export interface SourceStatus {

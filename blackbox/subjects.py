@@ -2,7 +2,7 @@ from datetime import datetime
 import json
 import sqlite3
 
-from .tz import UTC, format_utc
+from .tz import UTC, format_utc, parse_utc
 from .sources.activitywatch import BROWSERS
 
 BUILTIN_IDENTIFIERS: dict[str, tuple[str, str, str]] = {
@@ -298,24 +298,49 @@ def subject_detail(conn: sqlite3.Connection, subject_id: int, start_day: str, en
             (r["identifier"],),
         ).fetchall()
         identifiers.append({**dict(r), "titles": [t["title"] for t in titles]})
-    activities = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT id, logical_day, start_local, end_local, title, title_source, focused_secs, main_subject,
-                   CASE WHEN main_subject_id = ? THEN 'main' ELSE 'side' END AS role,
-                   CASE WHEN main_subject_id = ?
-                        THEN focused_secs - COALESCE((SELECT SUM(json_extract(value, '$.duration_secs')) FROM json_each(side_subjects)), 0)
-                        ELSE (SELECT SUM(json_extract(value, '$.duration_secs')) FROM json_each(side_subjects)
-                              WHERE json_extract(value, '$.subject_id') = ?)
-                   END AS own_secs
-            FROM v_activities
-            WHERE logical_day BETWEEN ? AND ?
-              AND (main_subject_id = ? OR EXISTS (
-                SELECT 1 FROM json_each(side_subjects) WHERE json_extract(value, '$.subject_id') = ?))
-            ORDER BY start DESC
-            """,
-            (subject_id, subject_id, subject_id, start_day, end_day, subject_id, subject_id),
+    return {**dict(row), "identifiers": identifiers, "stretches": subject_stretches(conn, subject_id, start_day, end_day)}
+
+
+STRETCH_JOIN_SECS = 300
+TIME_KINDS = ("window", "workout", "sleep", "note")
+
+
+def subject_stretches(conn: sqlite3.Connection, subject_id: int, start_day: str, end_day: str) -> list[dict]:
+    events = conn.execute(
+        f"""
+        SELECT start, end, start_local, end_local, duration_secs, identifier, metadata FROM v_events
+        WHERE subject_id = ? AND logical_day BETWEEN ? AND ? AND kind IN ({",".join("?" * len(TIME_KINDS))})
+        ORDER BY start
+        """,
+        (subject_id, start_day, end_day, *TIME_KINDS),
+    ).fetchall()
+    stretches: list[dict] = []
+    for ev in events:
+        last = stretches[-1] if stretches else None
+        if last and (parse_utc(ev["start"]) - last["_end"]).total_seconds() <= STRETCH_JOIN_SECS:
+            last["end_local"] = max(last["end_local"], ev["end_local"])
+            last["_end"] = max(last["_end"], parse_utc(ev["end"]))
+        else:
+            last = {"start": ev["start"], "start_local": ev["start_local"], "end_local": ev["end_local"],
+                    "_end": parse_utc(ev["end"]), "secs": 0.0, "_titles": {}}
+            stretches.append(last)
+        last["secs"] += ev["duration_secs"]
+        title = (json.loads(ev["metadata"] or "{}").get("title") or "").strip()
+        if title and title != ev["identifier"]:
+            last["_titles"][title] = last["_titles"].get(title, 0) + ev["duration_secs"]
+    if not stretches:
+        return []
+    acts = conn.execute(
+        "SELECT id, start, end FROM activities WHERE end > ? AND start < ? ORDER BY start",
+        (stretches[0]["start"], format_utc(stretches[-1]["_end"])),
+    ).fetchall()
+    out = []
+    for st in reversed(stretches):
+        titles = st.pop("_titles")
+        end = format_utc(st.pop("_end"))
+        act = next((a for a in acts if a["start"] <= st["start"] < a["end"]), None) or next(
+            (a for a in acts if a["start"] < end and a["end"] > st["start"]), None
         )
-    ]
-    return {**dict(row), "identifiers": identifiers, "activities": activities}
+        out.append({**st, "secs": round(st["secs"], 1), "title": max(titles, key=titles.get) if titles else "",
+                    "activity_id": act["id"] if act else None})
+    return out

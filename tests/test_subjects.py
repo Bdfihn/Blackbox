@@ -139,14 +139,17 @@ def test_moving_an_identifier_rebuilds_past_activities_and_shows_in_subject_deta
     assert [i["identifier"] for i in detail["identifiers"]] == ["mahjong-site"]
     assert detail["identifiers"][0]["range_secs"] == 5400
     assert detail["identifiers"][0]["titles"] == ["Play Mahjong Online Free - American & Chinese Games"]
-    assert [(a["role"], a["own_secs"]) for a in detail["activities"]] == [("main", 5400)]
+    assert [(st["start_local"], st["end_local"], st["secs"], st["title"]) for st in detail["stretches"]] == [
+        ("2026-07-01T10:00:00", "2026-07-01T11:30:00", 5400, "Play Mahjong Online Free - American & Chinese Games")
+    ]
+    assert detail["stretches"][0]["activity_id"] == db_conn.execute("SELECT id FROM activities").fetchone()[0]
 
     reassign_alias(db_conn, "mahjong-site", subject_id=right)
     stale = [r[0] for r in db_conn.execute("SELECT logical_day FROM stale_days")]
     assert stale == ["2026-07-01"]
     rebuild_day_activities(db_conn, "2026-07-01", tz, 4)
     assert db_conn.execute("SELECT main_subject_id FROM v_activities").fetchone()[0] == right
-    assert subject_detail(db_conn, wrong, "2026-07-01", "2026-07-01")["activities"] == []
+    assert subject_detail(db_conn, wrong, "2026-07-01", "2026-07-01")["stretches"] == []
 
 
 def test_a_photo_place_never_joins_a_same_named_app_or_site(db_conn, test_config):

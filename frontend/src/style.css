@@ -893,6 +893,12 @@ select {
   background: var(--surface-2);
 }
 
+.subject-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .activity-body {
   display: flex;
   flex-direction: column;
