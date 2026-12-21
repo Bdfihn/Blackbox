@@ -39,6 +39,11 @@ export class DashboardView {
       if (this.preset === "custom") this.preset = "day";
       [this.startDay, this.endDay] = this.presetRange(health.today);
     }
+    const [seenStart, seenEnd] = (sessionStorage.getItem("dashboard-range") ?? "").split("/");
+    if (seenStart && seenEnd) {
+      this.startDay = seenStart;
+      this.endDay = seenEnd;
+    }
   }
 
   private presetRange(anchor: string): [string, string] {
@@ -86,6 +91,7 @@ export class DashboardView {
     localStorage.setItem("dashboard-preset", preset);
     [this.startDay, this.endDay] = this.presetRange(this.endDay);
     if (preset === "custom") localStorage.setItem("dashboard-custom", `${this.startDay}/${this.endDay}`);
+    sessionStorage.setItem("dashboard-range", `${this.startDay}/${this.endDay}`);
     this.updateControls();
     void this.load();
   }
@@ -100,6 +106,7 @@ export class DashboardView {
     this.startDay = start;
     this.endDay = end;
     if (this.preset === "custom") localStorage.setItem("dashboard-custom", `${start}/${end}`);
+    sessionStorage.setItem("dashboard-range", `${start}/${end}`);
     this.updateControls();
     void this.load();
   }
