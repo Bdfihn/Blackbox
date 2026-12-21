@@ -3,6 +3,7 @@ import {
   fetchSubjectDetail,
   fetchSubjects,
   reassignAlias,
+  reopenAnswer,
   updateActivityTitle,
   updateSubject,
 } from "../api";
@@ -243,6 +244,7 @@ export async function openActivityDrawer(
   const shownMix = mixRows.filter((m) => m.secs >= 60);
   const hiddenMix = mixRows.length - shownMix.length;
   const maxSecs = mixRows[0]?.secs ?? 1;
+  const isAnswer = Boolean(JSON.parse(detail.details || "{}").note);
   const runs = toRuns(events.filter((ev) => ev.counted_secs > 0 || SOCIAL_KINDS.has(ev.kind)));
   const sessions = new Map<string, { source: string; subject: string; start: string; end: string; detail: string; secs: number }>();
   for (const ev of events) {
@@ -279,7 +281,9 @@ export async function openActivityDrawer(
     ${header(
       escapeHtml(detail.title),
       `${detail.logical_day} · ${formatClock(detail.start_local)}–${formatClock(detail.end_local)} · ${formatDuration(detail.focused_secs)}`,
-      `<button class="btn" data-rename>Rename</button>`
+      isAnswer
+        ? `<button class="btn" data-reopen="edit">Edit answer</button><button class="btn" data-reopen="delete">Delete</button>`
+        : `<button class="btn" data-rename>Rename</button>`
     )}
     <div class="drawer-row" data-rename-row hidden>
       <input type="text" data-title-input value="${escapeHtml(detail.title)}" style="flex:1">
@@ -365,6 +369,19 @@ export async function openActivityDrawer(
     void openActivityDrawer(activityId, onChanged, range);
   };
   drawer.querySelector("[data-title-save]")?.addEventListener("click", saveTitle);
+  drawer.querySelectorAll<HTMLButtonElement>("[data-reopen]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      const keepText = btn.dataset.reopen === "edit";
+      if (!keepText && btn.textContent !== "Confirm delete") {
+        btn.textContent = "Confirm delete";
+        return;
+      }
+      btn.disabled = true;
+      await reopenAnswer(detail.id, keepText);
+      close();
+      onChanged();
+    })
+  );
   drawer.querySelector("[data-title-input]")?.addEventListener("keydown", (ev) => {
     if ((ev as KeyboardEvent).key === "Enter") void saveTitle();
   });

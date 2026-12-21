@@ -36,6 +36,16 @@ export async function updateActivityTitle(id: number, title: string): Promise<Ac
   return res.json();
 }
 
+export async function reopenAnswer(id: number, keepText: boolean): Promise<void> {
+  const res = await fetch(`/api/activities/${id}/reopen`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ keep_text: keepText }),
+  });
+  if (!res.ok) throw new Error(`Failed to reopen activity ${id}`);
+  window.dispatchEvent(new Event("gaps-changed"));
+}
+
 export async function updateSubject(
   id: number,
   patch: { name?: string; type?: string; category?: string }

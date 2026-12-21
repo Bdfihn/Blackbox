@@ -38,15 +38,17 @@ def _local(dt: datetime, tz: ZoneInfo) -> str:
 def open_gaps(conn: sqlite3.Connection, tz: ZoneInfo, boundary_hour: int, now: datetime) -> list[dict]:
     since = now - GAP_LOOKBACK
     late_since = now - LATE_EVIDENCE_LOOKBACK
+    first_draft = conn.execute("SELECT MIN(start) AS at FROM events WHERE source = 'note' AND kind = 'note_draft'").fetchone()["at"]
+    scan_from = min(late_since, parse_utc(first_draft) if first_draft else late_since) - timedelta(days=1)
     rows = conn.execute(
         "SELECT start, end, category FROM activities WHERE end > ? ORDER BY start",
-        (format_utc(late_since - timedelta(days=7)),),
+        (format_utc(scan_from - timedelta(days=6)),),
     ).fetchall()
     notes = conn.execute(
         "SELECT start, end, kind, metadata FROM v_events WHERE source = 'note' AND end > ?",
-        (format_utc(late_since - timedelta(days=1)),),
+        (format_utc(scan_from),),
     ).fetchall()
-    photos = photos_between(conn, late_since - timedelta(days=1), now, tz)
+    photos = photos_between(conn, scan_from, now, tz)
     answered = [(parse_utc(r["start"]), parse_utc(r["end"])) for r in notes if r["kind"] in ANSWER_KINDS]
     drafts = [r for r in notes if r["kind"] == "note_draft"]
     gaps: list[dict] = []
@@ -58,12 +60,12 @@ def open_gaps(conn: sqlite3.Connection, tz: ZoneInfo, boundary_hour: int, now: d
             day = logical_day_for_dt(start, tz, boundary_hour)
             one_day = logical_day_for_dt(prev_end, tz, boundary_hour) == day or (woke and sleep_day_for_dt(prev_end, tz) == day)
             inside = [p for p in photos if prev_end <= p["at"] < start]
-            recent = start >= (late_since if woke or inside else since)
+            draft = next(
+                (d for d in drafts if parse_utc(d["start"]) < start and parse_utc(d["end"]) > prev_end),
+                None,
+            )
+            recent = draft is not None or start >= (late_since if woke or inside else since)
             if one_day and recent and not any(s < start and e > prev_end for s, e in answered):
-                draft = next(
-                    (d for d in drafts if parse_utc(d["start"]) < start and parse_utc(d["end"]) > prev_end),
-                    None,
-                )
                 gaps.append({
                     "start": format_utc(prev_end),
                     "end": format_utc(start),
@@ -185,6 +187,26 @@ def save_answer(
             "fts_text": f"{seg['subject']} {seg['title']} {text}",
         })
     replace_window(conn, "note", start, end, [e for e in events if e["end"] > e["start"]], [], tz, boundary_hour)
+
+
+def reopen_answer(conn: sqlite3.Connection, start: datetime, end: datetime, keep_text: bool, tz: ZoneInfo, boundary_hour: int) -> bool:
+    notes = [
+        (parse_utc(r["start"]), parse_utc(r["end"]), _meta(r).get("text", ""))
+        for r in conn.execute("SELECT start, end, metadata FROM events WHERE source = 'note' AND kind = 'note' ORDER BY start")
+    ]
+    hit = next((n for n in notes if n[0] < end and n[1] > start), None)
+    if hit is None:
+        return False
+    lo, hi, text = hit
+    for s, e, t in notes:
+        if t == text and s == hi:
+            hi = e
+    for s, e, t in reversed(notes):
+        if t == text and e == lo:
+            lo = s
+    kind, metadata = ("note_draft", {"text": text}) if keep_text else ("note_skipped", {})
+    replace_window(conn, "note", lo, hi, [{"start": lo, "end": hi, "kind": kind, "identifier": "", "metadata": metadata}], [], tz, boundary_hour)
+    return True
 
 
 def reviewed_segments(segments: list[dict], start: datetime, end: datetime, tz: ZoneInfo) -> list[dict]:

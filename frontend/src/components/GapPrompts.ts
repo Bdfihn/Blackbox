@@ -35,6 +35,10 @@ export class GapPrompts {
   start(): void {
     void this.poll();
     window.setInterval(() => void this.poll(), POLL_MS);
+    window.addEventListener("gaps-changed", () => {
+      this.open = true;
+      void this.poll();
+    });
   }
 
   private async poll(): Promise<void> {
@@ -43,6 +47,8 @@ export class GapPrompts {
     } catch {
       return;
     }
+    const listed = new Set(this.gaps.map(gapKey));
+    [...this.state.keys()].filter((k) => !listed.has(k)).forEach((k) => this.state.delete(k));
     const fresh = this.gaps.filter((g) => !this.state.has(gapKey(g)));
     fresh.forEach((g) => this.state.set(gapKey(g), { text: g.text, segments: null, activities: [], busy: false, error: "" }));
     if (fresh.length && !this.first) this.notify(fresh[fresh.length - 1]);

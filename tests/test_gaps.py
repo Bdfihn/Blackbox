@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from blackbox.activities import rebuild_day_activities
 from blackbox.db import connect_rw, init_db, replace_window
-from blackbox.gaps import named_subjects, open_gaps, place_segments, resolve_clock, save_answer, seed_activity_subjects
+from blackbox.gaps import named_subjects, open_gaps, place_segments, reopen_answer, resolve_clock, save_answer, seed_activity_subjects
 from blackbox.llm import OllamaGateway
 from blackbox.server import create_app
 from blackbox.subjects import ensure_subject, resolve_unseen_identifiers, update_subject, upsert_alias
@@ -297,3 +297,31 @@ def test_photos_bring_back_an_older_unanswered_gap_until_it_is_answered(db_conn,
 
     save_answer(db_conn, _at(15.5), _at(18), "", [], tz, 4)
     assert open_gaps(db_conn, tz, 4, later) == []
+
+
+def test_an_answer_can_be_reopened_with_its_words_or_deleted(db_conn, test_config):
+    tz = test_config.tz
+    seed_activity_subjects(db_conn)
+    _windows(db_conn, tz, [(15, 15.5), (19.5, 20)])
+    _rebuild(db_conn, tz)
+    save_answer(
+        db_conn, _at(15.5), _at(19.5), "showered then drove",
+        [_seg("10:30", "Personal care", "Shower", 15.5, 16), _seg("11:00", "Driving", "Drove", 16, 19.5)],
+        tz, 4,
+    )
+    _rebuild(db_conn, tz)
+    later = _at(24 * 30)
+    assert open_gaps(db_conn, tz, 4, later) == []
+
+    assert reopen_answer(db_conn, _at(16), _at(19.5), True, tz, 4)
+    _rebuild(db_conn, tz)
+    assert [(g["start"], g["end"], g["text"]) for g in open_gaps(db_conn, tz, 4, later)] == [
+        ("2026-07-01T15:30:00Z", "2026-07-01T19:30:00Z", "showered then drove")
+    ]
+    assert db_conn.execute("SELECT COUNT(*) FROM v_activities WHERE json_extract(details, '$.note') = 1").fetchone()[0] == 0
+
+    save_answer(db_conn, _at(15.5), _at(19.5), "shower", [_seg("10:30", "Personal care", "Shower", 15.5, 19.5)], tz, 4)
+    assert reopen_answer(db_conn, _at(15.5), _at(19.5), False, tz, 4)
+    _rebuild(db_conn, tz)
+    assert open_gaps(db_conn, tz, 4, _at(20)) == []
+    assert db_conn.execute("SELECT COUNT(*) FROM v_activities WHERE json_extract(details, '$.note') = 1").fetchone()[0] == 0

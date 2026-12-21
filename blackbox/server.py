@@ -18,7 +18,7 @@ from .activities import get_activity_detail
 from .ask import DailySuggestions, stream_ask
 from .config import MODEL_ROLES, AppConfig, load_config, with_overrides
 from .db import connect_ro, connect_rw, days_select, init_db, read_settings, regroup_days, write_settings
-from .gaps import activity_subjects, open_gaps, photo_ref, photos_between, place_segments, reviewed_segments, save_answer, seed_activity_subjects
+from .gaps import activity_subjects, open_gaps, photo_ref, photos_between, place_segments, reopen_answer, reviewed_segments, save_answer, seed_activity_subjects
 from .llm import OllamaGateway
 from .pipeline import Pipeline, scheduler_loop
 from .sources.iphone_photos import valid_photo_id
@@ -43,6 +43,10 @@ class AskRequest(BaseModel):
 
 class ActivityPatch(BaseModel):
     title: str
+
+
+class AnswerReopen(BaseModel):
+    keep_text: bool
 
 
 class SubjectUpdate(BaseModel):
@@ -366,6 +370,23 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
             return dict(updated)
         finally:
             conn.close()
+
+    @app.post("/api/activities/{activity_id}/reopen")
+    async def reopen_activity_answer(activity_id: int, body: AnswerReopen):
+        conn = connect_rw(config.db_path)
+        try:
+            row = conn.execute(
+                "SELECT start, end FROM activities WHERE id = ? AND json_extract(details, '$.note') = 1", (activity_id,)
+            ).fetchone()
+            reopened = row is not None and reopen_answer(
+                conn, parse_utc(row["start"]), parse_utc(row["end"]), body.keep_text, config.tz, config.day_boundary_hour
+            )
+        finally:
+            conn.close()
+        if not reopened:
+            raise HTTPException(status_code=404, detail="Not an away answer")
+        await asyncio.to_thread(pipe.rebuild_stale_activities)
+        return {"reopened": True}
 
     @app.get("/api/subjects")
     def get_subjects():
