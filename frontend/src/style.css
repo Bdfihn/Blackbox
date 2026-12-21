@@ -889,6 +889,19 @@ select {
   cursor: pointer;
 }
 
+.run-link[aria-expanded="true"] {
+  background: var(--surface-2);
+}
+
+.activity-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 0 18px 12px;
+  border-left: 2px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
 .run-time {
   color: var(--muted);
   font-variant-numeric: tabular-nums;

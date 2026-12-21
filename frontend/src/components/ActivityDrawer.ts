@@ -8,7 +8,7 @@ import {
   updateSubject,
 } from "../api";
 import { CATEGORIES, CATEGORY_COLORS, SUBJECT_TYPES, escapeHtml, formatClock, formatDuration } from "../format";
-import type { ActivityDetail, EventRow, SubjectDetail, SubjectSummary } from "../types";
+import type { ActivityDetail, EventRow, SubjectActivity, SubjectDetail, SubjectSummary } from "../types";
 import { photoStripHtml } from "./PhotoStrip";
 
 export interface DrawerRange {
@@ -208,20 +208,14 @@ function runDuration(run: Run): string {
   return run.count > 1 ? `${run.count} ${run.kind}s` : run.kind.replace("_", " ");
 }
 
-export async function openActivityDrawer(
-  activityId: number,
-  onChanged: () => void,
-  range: DrawerRange
-): Promise<void> {
-  const { drawer, close } = openShell();
-  let detail: ActivityDetail;
-  try {
-    detail = await fetchActivityDetail(activityId);
-  } catch {
-    drawer.innerHTML = `<p>Failed to load activity.</p>`;
-    return;
-  }
+interface PanelContext {
+  range: DrawerRange;
+  onChanged: () => void;
+  close: () => void;
+  reopen: (activityId: number) => void;
+}
 
+function activityBody(detail: ActivityDetail, showMix: boolean): string {
   const startMs = Date.parse(detail.start);
   const endMs = Date.parse(detail.end);
   const events = detail.events.filter((ev) => !isBodyReading(ev));
@@ -277,19 +271,23 @@ export async function openActivityDrawer(
       .map((ev) => ({ at: ev.start_local, time: formatClock(ev.start_local), label: `Commit to ${ev.subject}`, detail: eventDetail(ev) })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
-  drawer.innerHTML = `
-    ${header(
-      escapeHtml(detail.title),
-      `${detail.logical_day} · ${formatClock(detail.start_local)}–${formatClock(detail.end_local)} · ${formatDuration(detail.focused_secs)}`,
-      isAnswer
-        ? `<button class="btn" data-reopen="edit">Edit answer</button><button class="btn" data-reopen="delete">Delete</button>`
-        : `<button class="btn" data-rename>Rename</button>`
-    )}
+  return `
+    <div class="drawer-row">
+      <span class="card-sub" style="flex:1">${detail.logical_day} · ${formatClock(detail.start_local)}–${formatClock(detail.end_local)} · ${formatDuration(detail.focused_secs)}</span>
+      ${
+        isAnswer
+          ? `<button class="btn" data-reopen="edit">Edit answer</button><button class="btn" data-reopen="delete">Delete</button>`
+          : `<button class="btn" data-rename>Rename</button>`
+      }
+    </div>
     <div class="drawer-row" data-rename-row hidden>
       <input type="text" data-title-input value="${escapeHtml(detail.title)}" style="flex:1">
       <button class="btn" data-title-save>Save</button>
     </div>
 
+    ${
+      showMix && shownMix.length > 1
+        ? `
     <section>
       <div class="drawer-section">In this activity</div>
       <div class="mix-list">
@@ -307,7 +305,9 @@ export async function openActivityDrawer(
           .join("")}
       </div>
       ${hiddenMix ? `<div class="run-detail">${hiddenMix} more under a minute</div>` : ""}
-    </section>
+    </section>`
+        : ""
+    }
 
     ${detail.photos.length ? `<section><div class="drawer-section">Photos</div>${photoStripHtml(detail.photos)}</section>` : ""}
 
@@ -354,22 +354,35 @@ export async function openActivityDrawer(
         : ""
     }
   `;
+}
 
-  drawer.querySelector("[data-close]")?.addEventListener("click", close);
-  drawer.querySelector("[data-rename]")?.addEventListener("click", () => {
-    const row = drawer.querySelector("[data-rename-row]") as HTMLElement;
+async function expandActivity(host: HTMLElement, activityId: number, ctx: PanelContext, showMix: boolean, loaded?: ActivityDetail): Promise<void> {
+  let detail: ActivityDetail;
+  try {
+    detail = loaded ?? (await fetchActivityDetail(activityId));
+  } catch {
+    host.innerHTML = `<div class="empty-msg">Failed to load activity.</div>`;
+    return;
+  }
+  host.innerHTML = activityBody(detail, showMix);
+
+  host.querySelector("[data-rename]")?.addEventListener("click", () => {
+    const row = host.querySelector("[data-rename-row]") as HTMLElement;
     row.hidden = !row.hidden;
     if (!row.hidden) (row.querySelector("input") as HTMLInputElement).focus();
   });
   const saveTitle = async () => {
-    const value = (drawer.querySelector("[data-title-input]") as HTMLInputElement).value.trim();
+    const value = (host.querySelector("[data-title-input]") as HTMLInputElement).value.trim();
     if (!value) return;
     await updateActivityTitle(detail.id, value);
-    onChanged();
-    void openActivityDrawer(activityId, onChanged, range);
+    ctx.onChanged();
+    ctx.reopen(detail.id);
   };
-  drawer.querySelector("[data-title-save]")?.addEventListener("click", saveTitle);
-  drawer.querySelectorAll<HTMLButtonElement>("[data-reopen]").forEach((btn) =>
+  host.querySelector("[data-title-save]")?.addEventListener("click", saveTitle);
+  host.querySelector("[data-title-input]")?.addEventListener("keydown", (ev) => {
+    if ((ev as KeyboardEvent).key === "Enter") void saveTitle();
+  });
+  host.querySelectorAll<HTMLButtonElement>("[data-reopen]").forEach((btn) =>
     btn.addEventListener("click", async () => {
       const keepText = btn.dataset.reopen === "edit";
       if (!keepText && btn.textContent !== "Confirm delete") {
@@ -378,16 +391,32 @@ export async function openActivityDrawer(
       }
       btn.disabled = true;
       await reopenAnswer(detail.id, keepText);
-      close();
-      onChanged();
+      ctx.close();
+      ctx.onChanged();
     })
   );
-  drawer.querySelector("[data-title-input]")?.addEventListener("keydown", (ev) => {
-    if ((ev as KeyboardEvent).key === "Enter") void saveTitle();
-  });
-  drawer.querySelectorAll<HTMLElement>("[data-subject]").forEach((btn) =>
-    btn.addEventListener("click", () => void openSubjectDrawer(Number(btn.dataset.subject), range, onChanged))
+  host.querySelectorAll<HTMLElement>("[data-subject]").forEach((btn) =>
+    btn.addEventListener("click", () => void openSubjectDrawer(Number(btn.dataset.subject), ctx.range, ctx.onChanged))
   );
+}
+
+export async function openActivityDrawer(activityId: number, onChanged: () => void, range: DrawerRange): Promise<void> {
+  let detail: ActivityDetail;
+  try {
+    detail = await fetchActivityDetail(activityId);
+  } catch {
+    openShell().drawer.innerHTML = `<p>Failed to load activity.</p>`;
+    return;
+  }
+  if (detail.main_subject_id != null) {
+    void openSubjectDrawer(detail.main_subject_id, range, onChanged, detail);
+    return;
+  }
+  const { drawer, close } = openShell();
+  drawer.innerHTML = `${header(escapeHtml(detail.title), "", "")}<div data-activity-body></div>`;
+  drawer.querySelector("[data-close]")?.addEventListener("click", close);
+  const ctx: PanelContext = { range, onChanged, close, reopen: (id) => void openActivityDrawer(id, onChanged, range) };
+  await expandActivity(drawer.querySelector("[data-activity-body]") as HTMLElement, activityId, ctx, true, detail);
 }
 
 function moveOptions(subjects: SubjectSummary[], exclude: number): string {
@@ -400,7 +429,12 @@ function moveOptions(subjects: SubjectSummary[], exclude: number): string {
   );
 }
 
-export async function openSubjectDrawer(subjectId: number, range: DrawerRange, onChanged: () => void): Promise<void> {
+export async function openSubjectDrawer(
+  subjectId: number,
+  range: DrawerRange,
+  onChanged: () => void,
+  focus?: ActivityDetail
+): Promise<void> {
   const { drawer, close } = openShell();
   let detail: SubjectDetail;
   let subjects: SubjectSummary[];
@@ -411,14 +445,35 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
     return;
   }
 
+  const activities = [...detail.activities];
+  if (focus && !activities.some((a) => a.id === focus.id)) {
+    activities.unshift({
+      id: focus.id,
+      logical_day: focus.logical_day,
+      start_local: focus.start_local,
+      end_local: focus.end_local,
+      title: focus.title,
+      title_source: focus.title_source,
+      focused_secs: focus.focused_secs,
+      own_secs: focus.focused_secs,
+      main_subject: focus.main_subject,
+      role: "main",
+    });
+  }
   const rangeSecs = detail.identifiers.reduce((sum, i) => sum + i.range_secs, 0);
   const minorCount = detail.identifiers.filter((ident, i) => !(ident.range_secs >= 60 || i < 3)).length;
-  const isBrief = (a: SubjectDetail["activities"][number]) => a.role === "side" && a.own_secs < 60;
-  const briefCount = detail.activities.filter(isBrief).length;
+  const isBrief = (a: SubjectActivity) => a.role === "side" && a.own_secs < 60 && a.id !== focus?.id;
+  const briefCount = activities.filter(isBrief).length;
   const rangeText = range.start === range.end ? range.start : `${range.start} to ${range.end}`;
   const reload = () => {
     onChanged();
     void openSubjectDrawer(subjectId, range, onChanged);
+  };
+  const ctx: PanelContext = {
+    range,
+    onChanged,
+    close,
+    reopen: (id) => void openActivityDrawer(id, onChanged, range),
   };
 
   drawer.innerHTML = `
@@ -459,17 +514,20 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
       <div class="drawer-section">Activities</div>
       <div class="run-list">
         ${
-          detail.activities.length
-            ? detail.activities
+          activities.length
+            ? activities
                 .map(
                   (a) => `
-          <button class="run run-link" data-activity="${a.id}" ${isBrief(a) ? `data-group="brief" hidden` : ""}>
-            <span class="run-time">${a.logical_day.slice(5)} ${formatClock(a.start_local)}</span>
-            <span class="run-main"><span>${escapeHtml(a.title)}</span>${
+          <div ${isBrief(a) ? `data-group="brief" hidden` : ""}>
+            <button class="run run-link" data-activity="${a.id}" aria-expanded="false">
+              <span class="run-time">${a.logical_day.slice(5)} ${formatClock(a.start_local)}</span>
+              <span class="run-main"><span>${escapeHtml(a.title)}</span>${
                     a.role === "side" ? `<span class="run-detail">during ${escapeHtml(a.main_subject)}</span>` : ""
                   }</span>
-            <span class="num muted">${a.own_secs >= 60 ? formatDuration(a.own_secs) : "<1m"}</span>
-          </button>`
+              <span class="num muted">${a.own_secs >= 60 ? formatDuration(a.own_secs) : "<1m"}</span>
+            </button>
+            <div class="activity-body" data-body="${a.id}" hidden></div>
+          </div>`
                 )
                 .join("")
             : `<div class="empty-msg">None</div>`
@@ -504,7 +562,21 @@ export async function openSubjectDrawer(subjectId: number, range: DrawerRange, o
       reload();
     })
   );
-  drawer.querySelectorAll<HTMLElement>("[data-activity]").forEach((btn) =>
-    btn.addEventListener("click", () => void openActivityDrawer(Number(btn.dataset.activity), onChanged, range))
-  );
+  const expand = (btn: HTMLElement, loaded?: ActivityDetail) => {
+    const id = Number(btn.dataset.activity);
+    const body = drawer.querySelector(`[data-body="${id}"]`) as HTMLElement;
+    const open = btn.getAttribute("aria-expanded") !== "true";
+    btn.setAttribute("aria-expanded", String(open));
+    body.hidden = !open;
+    if (open && !body.childElementCount) {
+      body.innerHTML = `<div class="empty-msg">Loading...</div>`;
+      void expandActivity(body, id, ctx, true, loaded);
+    }
+  };
+  drawer.querySelectorAll<HTMLElement>("[data-activity]").forEach((btn) => btn.addEventListener("click", () => expand(btn)));
+  if (focus) {
+    const btn = drawer.querySelector(`[data-activity="${focus.id}"]`) as HTMLElement;
+    expand(btn, focus);
+    btn.scrollIntoView({ block: "start" });
+  }
 }
