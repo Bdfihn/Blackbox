@@ -1,5 +1,5 @@
 import { answerGap, draftGap, fetchGaps } from "../api";
-import { CATEGORY_COLORS, escapeHtml, formatClock, formatDuration } from "../format";
+import { CATEGORY_COLORS, escapeHtml, formatClock, formatDayLabel, formatDuration } from "../format";
 import type { Gap, GapActivity, GapSegment } from "../types";
 import { photoStripHtml } from "./PhotoStrip";
 
@@ -7,7 +7,6 @@ const POLL_MS = 60_000;
 const CHEVRON = `<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const SEND = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
 const REMOVE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 interface ItemState {
   text: string;
@@ -19,11 +18,6 @@ interface ItemState {
 
 function gapKey(gap: Gap): string {
   return `${gap.start}|${gap.end}`;
-}
-
-function weekday(localIso: string): string {
-  const [y, m, d] = localIso.slice(0, 10).split("-").map(Number);
-  return WEEKDAYS[new Date(y, m - 1, d).getDay()];
 }
 
 export class GapPrompts {
@@ -128,7 +122,7 @@ export class GapPrompts {
     const dis = st.busy ? " disabled" : "";
     const when = `
       <div class="away-when">
-        <span class="away-span">${weekday(g.start_local)} ${formatClock(g.start_local)} – ${formatClock(g.end_local)}</span>
+        <span class="away-span">${formatDayLabel(g.start_local.slice(0, 10))} ${formatClock(g.start_local)} – ${formatClock(g.end_local)}</span>
         <span class="away-dur">${formatDuration(secs)}</span>
         ${st.segments ? "" : `<button class="away-link" data-skip${dis}>Skip</button>`}
       </div>`;
