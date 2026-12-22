@@ -136,6 +136,7 @@ export interface HealthInfo {
   events: number;
   activities: number;
   watermarks: Record<string, string>;
+  data_version: string;
 }
 
 export interface ChartSpec {

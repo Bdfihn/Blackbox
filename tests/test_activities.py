@@ -370,3 +370,43 @@ def test_iphone_backup_is_only_opened_when_a_newer_one_appears(db_conn, test_con
     os.utime(manifest, (newer.timestamp(), newer.timestamp()))
     pipeline.run_incremental({"iphone_health", "iphone_social"})
     assert opened == ["UDID"]
+
+
+def test_a_new_phone_backup_is_read_once_it_settles_and_a_failed_one_is_not_retried_every_poll(db_conn, test_config, tmp_path, monkeypatch):
+    import dataclasses
+    import os
+
+    from blackbox.config import SourceConfig
+    from blackbox.pipeline import IPHONE_SOURCES
+
+    manifest = tmp_path / "backup" / "device" / "Manifest.db"
+    manifest.parent.mkdir(parents=True)
+    manifest.touch()
+    cfg = dataclasses.replace(
+        test_config, iphone=SourceConfig(backup_paths=(str(tmp_path / "backup"),), poll_interval_seconds=900)
+    )
+    pipeline = Pipeline(cfg, llm=object())
+    runs = []
+    monkeypatch.setattr(pipeline, "run_incremental", runs.append)
+
+    def finished(seconds_ago):
+        ts = (datetime.now(UTC) - timedelta(seconds=seconds_ago)).timestamp()
+        os.utime(manifest, (ts, ts))
+
+    finished(5)
+    pipeline.poll_phone()
+    assert runs == []
+
+    finished(500)
+    pipeline.poll_phone()
+    pipeline.poll_phone()
+    assert runs == [IPHONE_SOURCES]
+
+    finished(90)
+    pipeline.poll_phone()
+    assert len(runs) == 2
+
+    tried_ts, tried_at = pipeline._phone_attempt
+    pipeline._phone_attempt = (tried_ts, tried_at - timedelta(seconds=901))
+    pipeline.poll_phone()
+    assert len(runs) == 3

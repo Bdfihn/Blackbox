@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 
 PC_SOURCES = frozenset({"activitywatch", "git", "claude_code", "agy"})
 IPHONE_SOURCES = frozenset({"iphone_health", "iphone_social", "iphone_photos"})
+PHONE_BACKUP_SETTLE_SECS = 60
 
 
 class Pipeline:
@@ -36,6 +37,8 @@ class Pipeline:
         self._write_lock = threading.Lock()
         self.status: dict[str, dict] = {}
         self.background_llm = True
+        self.data_version = datetime.now(UTC).isoformat()
+        self._phone_attempt: tuple[datetime, datetime] | None = None
 
     def _background(self):
         return self._llm if self.background_llm else None
@@ -242,7 +245,24 @@ class Pipeline:
 
         self.build_days(self._stale_days())
         self.title_backlog()
+        if touched:
+            self.data_version = datetime.now(UTC).isoformat()
         return sorted(touched)
+
+    def poll_phone(self) -> None:
+        backup_info = find_backup(self._cfg.iphone.backup_paths)
+        if not backup_info:
+            return
+        backup_ts = backup_info[2]
+        now = datetime.now(UTC)
+        if (now - backup_ts).total_seconds() < PHONE_BACKUP_SETTLE_SECS:
+            return
+        if self._phone_attempt:
+            tried_ts, tried_at = self._phone_attempt
+            if tried_ts == backup_ts and (now - tried_at).total_seconds() < self._cfg.iphone.poll_interval_seconds:
+                return
+        self._phone_attempt = (backup_ts, now)
+        self.run_incremental(IPHONE_SOURCES)
 
     def _iphone_sources_already_read(self, names: set[str]) -> set[str]:
         if not names:
@@ -288,7 +308,6 @@ async def scheduler_loop(runner: Pipeline, cfg: AppConfig, stop_event: asyncio.E
     except Exception as exc:
         log.error("Startup pass error: %s", exc)
     last_pc = datetime.now(UTC)
-    last_iphone = datetime.now(UTC)
 
     while not stop_event.is_set():
         try:
@@ -309,9 +328,7 @@ async def scheduler_loop(runner: Pipeline, cfg: AppConfig, stop_event: asyncio.E
                 log.error("Database backup error: %s", exc)
             last_pc = now
 
-        if (now - last_iphone).total_seconds() >= cfg.iphone.poll_interval_seconds:
-            try:
-                await asyncio.to_thread(runner.run_incremental, IPHONE_SOURCES)
-            except Exception as exc:
-                log.error("iPhone incremental ingest error: %s", exc)
-            last_iphone = now
+        try:
+            await asyncio.to_thread(runner.poll_phone)
+        except Exception as exc:
+            log.error("iPhone incremental ingest error: %s", exc)

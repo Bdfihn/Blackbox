@@ -6,6 +6,35 @@ import { GapPrompts } from "./components/GapPrompts";
 import { mountSettings } from "./components/SettingsView";
 import type { HealthInfo } from "./types";
 
+const REFRESH_MS = 60_000;
+
+function statusText(health: HealthInfo): string {
+  return `${health.events.toLocaleString()} events · ${health.activities.toLocaleString()} activities · ${health.timezone}`;
+}
+
+function watchForNewData(health: HealthInfo, dash: DashboardView): void {
+  let seen = health.data_version;
+  let busy = false;
+  const check = async () => {
+    if (document.hidden || busy) return;
+    busy = true;
+    try {
+      const latest = await fetchHealth();
+      if (latest.data_version === seen) return;
+      await dash.refresh(latest);
+      seen = latest.data_version;
+      const pill = document.querySelector(".status-pill");
+      if (pill) pill.textContent = statusText(latest);
+    } catch {
+      return;
+    } finally {
+      busy = false;
+    }
+  };
+  window.setInterval(() => void check(), REFRESH_MS);
+  document.addEventListener("visibilitychange", () => void check());
+}
+
 async function bootstrap(): Promise<void> {
   const app = document.getElementById("app");
   if (!app) return;
@@ -27,7 +56,7 @@ async function bootstrap(): Promise<void> {
       <div class="brand">
         <img class="brand-logo" src="/favicon.svg" alt="">
         <h1>Blackbox</h1>
-        <span class="status-pill">${health.events.toLocaleString()} events · ${health.activities.toLocaleString()} activities · ${health.timezone}</span>
+        <span class="status-pill">${statusText(health)}</span>
       </div>
       <div class="topbar-right">
         <nav class="nav-tabs">
@@ -52,6 +81,7 @@ async function bootstrap(): Promise<void> {
   const gaps = new GapPrompts(() => void dash.load());
   await dash.mount();
   gaps.start();
+  watchForNewData(health, dash);
 
   app.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => {

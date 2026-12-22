@@ -168,6 +168,7 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
             "events": ev_count,
             "activities": activity_count,
             "watermarks": watermarks,
+            "data_version": pipe.data_version,
             "scheduler": pipe.status,
         }
 

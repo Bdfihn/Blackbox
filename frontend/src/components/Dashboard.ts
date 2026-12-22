@@ -198,7 +198,13 @@ export class DashboardView {
     });
   }
 
-  async load(): Promise<void> {
+  async refresh(health: HealthInfo): Promise<void> {
+    this.health = health;
+    this.updateControls();
+    await this.load(false);
+  }
+
+  async load(animate = true): Promise<void> {
     const id = ++this.requestId;
     const data = await fetchDashboard({
       start: this.startDay,
@@ -208,6 +214,13 @@ export class DashboardView {
     });
     if (id !== this.requestId) return;
     this.lastData = data;
+    if (!animate) {
+      const scroll = window.scrollY;
+      this.tooltipEl.style.display = "none";
+      this.renderCharts();
+      window.scrollTo({ top: scroll, behavior: "instant" });
+      return;
+    }
     window.clearTimeout(this.growTimer);
     this.root.classList.add("grow");
     this.renderCharts();
