@@ -30,6 +30,7 @@ class AppConfig:
     initial_lookback_days: int = 7
     db_path: Path = Path("/data/blackbox.db")
     static_dir: Path = Path("/app/static")
+    backup_dir: Path | None = None
     ollama_host: str = "http://host.docker.internal:11434"
     ollama_num_ctx: int = 32768
     models: OllamaModels = field(default_factory=OllamaModels)
@@ -84,6 +85,7 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
         initial_lookback_days=int(raw.get("initial_lookback_days", 7)),
         db_path=db_path,
         static_dir=static_dir,
+        backup_dir=Path(storage_raw["backup_dir"]) if storage_raw.get("backup_dir") else None,
         ollama_host=os.getenv("OLLAMA_HOST_URL") or ollama_raw.get("host", "http://host.docker.internal:11434"),
         ollama_num_ctx=int(ollama_raw.get("num_ctx", 32768)),
         models=OllamaModels(

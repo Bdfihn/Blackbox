@@ -291,6 +291,9 @@ def test_the_model_runs_once_at_startup_and_catches_up_on_what_the_day_left_behi
     calls: list[str] = []
 
     class _LLM:
+        def wait_until_ready(self):
+            return True
+
         def summarize_session(self, transcript):
             calls.append("summarize")
             return "Refactored the database layer."

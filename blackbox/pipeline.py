@@ -6,7 +6,7 @@ import threading
 
 from .activities import rebuild_day_activities, title_pending_activities
 from .config import AppConfig
-from .db import connect_rw, get_watermark, replace_window
+from .db import backup_daily, connect_rw, get_watermark, replace_window
 from .llm import OllamaGateway
 from .subjects import resolve_unseen_identifiers
 from .sources import (
@@ -49,12 +49,18 @@ class Pipeline:
         return _fn
 
     def startup_pass(self) -> None:
+        self.background_llm = self._llm.wait_until_ready()
         try:
             self.resummarize_fallbacks()
             self.run_incremental()
             self.title_backlog(limit=1000)
         finally:
             self.background_llm = False
+
+    def backup(self) -> None:
+        if self._cfg.backup_dir:
+            today = datetime.now(self._cfg.tz).date().isoformat()
+            backup_daily(self._cfg.db_path, self._cfg.backup_dir, today)
 
     def resummarize_fallbacks(self, lookback_days: int = 7) -> int:
         sources = {s.name: s for s in self._build_sources({"claude_code", "agy"})}
@@ -277,7 +283,10 @@ class Pipeline:
 
 
 async def scheduler_loop(runner: Pipeline, cfg: AppConfig, stop_event: asyncio.Event) -> None:
-    await asyncio.to_thread(runner.startup_pass)
+    try:
+        await asyncio.to_thread(runner.startup_pass)
+    except Exception as exc:
+        log.error("Startup pass error: %s", exc)
     last_pc = datetime.now(UTC)
     last_iphone = datetime.now(UTC)
 
@@ -294,6 +303,10 @@ async def scheduler_loop(runner: Pipeline, cfg: AppConfig, stop_event: asyncio.E
                 await asyncio.to_thread(runner.run_incremental, PC_SOURCES)
             except Exception as exc:
                 log.error("PC incremental ingest error: %s", exc)
+            try:
+                await asyncio.to_thread(runner.backup)
+            except Exception as exc:
+                log.error("Database backup error: %s", exc)
             last_pc = now
 
         if (now - last_iphone).total_seconds() >= cfg.iphone.poll_interval_seconds:

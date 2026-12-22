@@ -35,3 +35,4 @@ ask = "gemma4:e4b"
 [storage]
 db_path = "/data/blackbox.db"
 static_dir = "/app/static"
+backup_dir = "/app/db_backups"

@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
+import sqlite3
 
-from blackbox.db import get_watermark, replace_window
+from blackbox.db import backup_daily, get_watermark, replace_window
 from blackbox.tz import UTC, logical_day_bounds
 
 
@@ -129,3 +130,22 @@ def test_a_days_sleep_is_unknown_unless_phone_data_covers_the_night_before_it(db
     )
     assert _sleep_by_day(db_conn) == {"2026-07-01": None, "2026-07-02": 6 * 3600}
     assert _sleep_by_day(db_conn, ranged=("2026-07-02", "2026-07-02")) == {"2026-07-02": 6 * 3600}
+
+
+def test_daily_backup_is_a_complete_copy_made_once_a_day_and_old_ones_are_pruned(db_conn, test_config, tmp_path):
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    db_conn.execute("INSERT INTO settings (key, value) VALUES ('mine', 'kept')")
+    db_conn.commit()
+
+    assert backup_daily(test_config.db_path, folder, "2026-07-01")
+    assert not backup_daily(test_config.db_path, folder, "2026-07-01")
+    copy = sqlite3.connect(folder / "blackbox-2026-07-01.db")
+    assert copy.execute("SELECT value FROM settings WHERE key = 'mine'").fetchone()[0] == "kept"
+    assert copy.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    copy.close()
+
+    for day in range(2, 10):
+        backup_daily(test_config.db_path, folder, f"2026-07-{day:02d}")
+    assert [p.name for p in sorted(folder.iterdir())] == [f"blackbox-2026-07-{day:02d}.db" for day in range(3, 10)]
+    assert not test_config.db_path.with_name("backup.tmp").exists()

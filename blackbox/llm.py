@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import time
 
 import ollama
 
@@ -11,6 +12,8 @@ log = logging.getLogger(__name__)
 
 BACKGROUND_KEEP_ALIVE = "1m"
 EXTRACT_MAX_TOKENS = 1024
+READY_TIMEOUT_SECS = 120
+READY_RETRY_SECS = 2
 SUBJECT_TYPES = ("app", "game", "site", "browser", "project", "workout", "activity", "contact", "health", "sleep", "other")
 CATEGORIES = (
     "coding",
@@ -53,6 +56,18 @@ class OllamaGateway:
     @property
     def client(self) -> ollama.Client:
         return self._client
+
+    def wait_until_ready(self) -> bool:
+        deadline = time.monotonic() + READY_TIMEOUT_SECS
+        while True:
+            try:
+                self._client.list()
+                return True
+            except Exception as exc:
+                if time.monotonic() >= deadline:
+                    log.warning("Ollama not ready after %ss, skipping background model work: %s", READY_TIMEOUT_SECS, exc)
+                    return False
+            time.sleep(READY_RETRY_SECS)
 
     def summarize_session(self, transcript: str) -> str:
         response = self._client.chat(

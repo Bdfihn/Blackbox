@@ -2,10 +2,13 @@ from datetime import datetime
 import json
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 from zoneinfo import ZoneInfo
 
 from .tz import build_tz_transitions, format_utc, logical_day_for_dt, parse_utc, sleep_day_for_dt, split_interval_by_logical_day
+
+BACKUPS_KEPT = 7
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS tz_transitions (
@@ -303,6 +306,29 @@ def display_name(identifier: str | None) -> str | None:
     if name != identifier and " " not in name:
         name = _CAMEL_RE.sub(" ", name)
     return name or identifier
+
+
+def backup_daily(db_path: str | Path, backup_dir: Path, day: str) -> bool:
+    target = backup_dir / f"blackbox-{day}.db"
+    if target.exists():
+        return False
+    snapshot = Path(db_path).with_name("backup.tmp")
+    partial = backup_dir / "blackbox.partial"
+    snapshot.unlink(missing_ok=True)
+    try:
+        conn = connect_rw(db_path)
+        try:
+            conn.execute("VACUUM INTO ?", (str(snapshot),))
+        finally:
+            conn.close()
+        shutil.copyfile(snapshot, partial)
+        partial.replace(target)
+    finally:
+        snapshot.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
+    for old in sorted(backup_dir.glob("blackbox-*.db"))[:-BACKUPS_KEPT]:
+        old.unlink()
+    return True
 
 
 def connect_rw(db_path: str | Path) -> sqlite3.Connection:

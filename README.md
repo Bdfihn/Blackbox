@@ -105,7 +105,7 @@ Results are charted from their shape and shown with the query and the rows. A fa
 The database is the most sensitive data you own.
 
 - The container's port is published on the host's `127.0.0.1` only. The app rejects requests with unexpected `Host` headers (blocks DNS rebinding from web pages) and sends no CORS headers.
-- Source directories are mounted read-only.
+- Source directories are mounted read-only. The only writable host folder is the one for database backups.
 - LLM-written SQL runs on a read-only connection.
 - Use full-disk encryption (BitLocker).
 
@@ -118,6 +118,14 @@ docker compose exec app blackbox rebuild --date YYYY-MM-DD   # rebuild activitie
 ```
 
 Docker Desktop starts at login, and the restart policy brings the app back up.
+
+The app copies its database to `Documents\Blackbox Backups` once a day and keeps the last seven copies. To restore one, stop the app and replace the live database with it:
+
+```
+docker compose stop app
+docker compose run --rm --no-deps app sh -c "rm -f /data/blackbox.db-wal /data/blackbox.db-shm && cp /app/db_backups/blackbox-YYYY-MM-DD.db /data/blackbox.db"
+docker compose start app
+```
 
 ## Configuration
 

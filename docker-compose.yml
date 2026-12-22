@@ -12,6 +12,7 @@ services:
       - "C:/Users/Bdfihn/Code:/app/git_repos:ro"
       - "C:/Users/Bdfihn/.claude/projects:/app/claude_transcripts:ro"
       - "C:/Users/Bdfihn/.gemini/antigravity-cli:/app/agy:ro"
+      - "C:/Users/Bdfihn/Documents/Blackbox Backups:/app/db_backups"
     environment:
       - IPHONE_BACKUP_PASSWORD=${IPHONE_BACKUP_PASSWORD:-}
       - SELF_PHONE=${SELF_PHONE:-}
