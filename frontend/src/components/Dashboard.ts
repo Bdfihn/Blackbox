@@ -5,7 +5,7 @@ import { renderCategoryChart, renderSubjectChart } from "./BreakdownCharts";
 import { openActivityDrawer, openSubjectDrawer } from "./ActivityDrawer";
 import { renderSleepPanel } from "./SleepPanel";
 import { CHEVRON_LEFT, CHEVRON_RIGHT, openRangePicker } from "./RangePicker";
-import { renderTimelinePlot } from "./TimelinePlot";
+import { renderTimelinePlot, rowDay } from "./TimelinePlot";
 
 type Preset = "day" | "week" | "month" | "custom";
 
@@ -94,6 +94,13 @@ export class DashboardView {
     sessionStorage.setItem("dashboard-range", `${this.startDay}/${this.endDay}`);
     this.updateControls();
     void this.load();
+  }
+
+  showDayOf(localIso: string): void {
+    const day = rowDay(localIso, this.health.day_boundary_hour);
+    if (this.startDay === day && this.endDay === day) return;
+    this.endDay = day;
+    this.applyPreset("day");
   }
 
   private stepRange(direction: -1 | 1): void {

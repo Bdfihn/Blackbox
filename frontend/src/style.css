@@ -1342,6 +1342,7 @@ select {
 }
 
 .away-item {
+  cursor: pointer;
   padding: 14px 18px 16px;
   border-top: 1px solid var(--border);
   transition: height 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease, padding 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -1368,6 +1369,10 @@ select {
 .away-span {
   font-size: 13px;
   font-weight: 500;
+}
+
+.away-item:hover .away-span {
+  text-decoration: underline;
 }
 
 .away-dur {
@@ -1527,7 +1532,10 @@ select {
   overflow: hidden;
 }
 
-.photo-thumbs a {
+.photo-thumbs button {
+  padding: 0;
+  background: none;
+  cursor: zoom-in;
   flex: none;
   display: block;
   width: 56px;
@@ -1542,6 +1550,23 @@ select {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.photo-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.8);
+  outline: none;
+  cursor: zoom-out;
+}
+
+.photo-viewer img {
+  width: 90vw;
+  height: 90vh;
+  object-fit: contain;
 }
 
 .photo-more,

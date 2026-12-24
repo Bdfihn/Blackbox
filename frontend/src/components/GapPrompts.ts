@@ -27,9 +27,11 @@ export class GapPrompts {
   private first = true;
   private rendered = "";
   private onAnswered: () => void;
+  private onSelect: (gap: Gap) => void;
 
-  constructor(onAnswered: () => void) {
+  constructor(onAnswered: () => void, onSelect: (gap: Gap) => void) {
     this.onAnswered = onAnswered;
+    this.onSelect = onSelect;
   }
 
   start(): void {
@@ -173,6 +175,9 @@ export class GapPrompts {
     const key = item.dataset.gap as string;
     const gap = this.gaps.find((g) => gapKey(g) === key) as Gap;
     const st = this.state.get(key) as ItemState;
+    item.addEventListener("click", (ev) => {
+      if (!(ev.target as HTMLElement).closest("button, a")) this.onSelect(gap);
+    });
     const input = item.querySelector("textarea");
     if (input) {
       const next = item.querySelector("[data-next]") as HTMLButtonElement;

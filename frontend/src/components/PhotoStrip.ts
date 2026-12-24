@@ -1,5 +1,6 @@
 import { escapeHtml, formatClock } from "../format";
 import type { PhotoRef } from "../types";
+import { photoSrc } from "./PhotoViewer";
 
 const MAX_THUMBS = 8;
 
@@ -25,9 +26,9 @@ export function photoStripHtml(photos: PhotoRef[] | undefined): string {
     <div class="photo-strip">
       <div class="photo-thumbs">${shown
         .map(
-          (p) => `<a href="/api/photos/${encodeURIComponent(p.id)}.jpg" target="_blank" rel="noopener" title="${escapeHtml(
+          (p) => `<button data-photo="${escapeHtml(p.id)}" aria-label="Open photo" title="${escapeHtml(
             formatClock(p.time_local)
-          )}"><img src="/api/photos/${encodeURIComponent(p.id)}.jpg" alt="" loading="lazy"></a>`
+          )}"><img src="${photoSrc(p.id)}" alt="" loading="lazy"></button>`
         )
         .join("")}${photos.length > shown.length ? `<span class="photo-more">${photos.length} photos</span>` : ""}</div>
       <div class="photo-places">${places(photos)}</div>

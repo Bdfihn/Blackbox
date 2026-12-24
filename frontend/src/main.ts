@@ -3,6 +3,7 @@ import { fetchHealth } from "./api";
 import { AskPanel, SPARKLE } from "./components/AskPanel";
 import { DashboardView } from "./components/Dashboard";
 import { GapPrompts } from "./components/GapPrompts";
+import { mountPhotoViewer } from "./components/PhotoViewer";
 import { mountSettings } from "./components/SettingsView";
 import type { HealthInfo } from "./types";
 
@@ -42,6 +43,7 @@ async function bootstrap(): Promise<void> {
   const tooltip = document.createElement("div");
   tooltip.className = "tooltip";
   document.body.appendChild(tooltip);
+  mountPhotoViewer();
 
   let health: HealthInfo;
   try {
@@ -78,7 +80,10 @@ async function bootstrap(): Promise<void> {
   ask.mount();
   document.getElementById("ask-toggle")?.addEventListener("click", () => ask.setOpen(!ask.isOpen()));
 
-  const gaps = new GapPrompts(() => void dash.load());
+  const gaps = new GapPrompts(
+    () => void dash.load(),
+    (gap) => dash.showDayOf(gap.end_local)
+  );
   await dash.mount();
   gaps.start();
   watchForNewData(health, dash);

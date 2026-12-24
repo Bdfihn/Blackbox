@@ -9,6 +9,7 @@ import {
   listDaysBetween,
   toHourOffset,
 } from "../format";
+import { openPhoto, photoSrc } from "./PhotoViewer";
 import type { CoverageRow, ActivityRow, PhotoRef } from "../types";
 
 interface TimelineItem {
@@ -34,7 +35,7 @@ interface PhotoMark {
   place: string;
 }
 
-function rowDay(localIso: string, boundaryHour: number): string {
+export function rowDay(localIso: string, boundaryHour: number): string {
   const date = localIso.slice(0, 10);
   return Number(localIso.slice(11, 13)) < boundaryHour ? addDays(date, -1) : date;
 }
@@ -260,7 +261,7 @@ export function renderTimelinePlot(
     const photo = photos[idx];
     if (!photo) return;
     const el = circle as SVGCircleElement;
-    const src = `/api/photos/${encodeURIComponent(photo.id)}.jpg`;
+    const src = photoSrc(photo.id);
     el.style.cursor = "pointer";
     el.addEventListener("mousemove", (ev) => {
       opts.tooltipEl.style.display = "block";
@@ -275,7 +276,7 @@ export function renderTimelinePlot(
     });
     el.addEventListener("click", () => {
       opts.tooltipEl.style.display = "none";
-      window.open(src, "_blank", "noopener");
+      openPhoto(photo.id);
     });
   });
 
