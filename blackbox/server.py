@@ -145,7 +145,10 @@ def create_app(cfg: AppConfig | None = None, runner: Pipeline | None = None, res
         hostname = (urlsplit(f"//{host_header}").hostname or "").lower()
         if hostname not in _ALLOWED_HOSTNAMES:
             return JSONResponse({"detail": "Invalid Host header"}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        if not request.url.path.startswith("/assets/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
 
     @app.get("/api/health")
     def health():

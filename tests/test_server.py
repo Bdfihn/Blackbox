@@ -19,6 +19,12 @@ def test_security_host_header_and_no_cors(test_config):
         assert bad.status_code == 403
 
 
+def test_restored_tabs_never_reuse_stored_data(test_config):
+    with TestClient(create_app(test_config)) as client:
+        for path in ("/api/health", "/api/gaps"):
+            assert client.get(path).headers["cache-control"] == "no-store"
+
+
 def test_dashboard_activity_edit_and_alias_reassignment(test_config):
     conn = connect_rw(test_config.db_path)
     init_db(conn, test_config.tz, test_config.day_boundary_hour)
