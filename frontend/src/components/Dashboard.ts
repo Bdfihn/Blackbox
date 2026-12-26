@@ -82,6 +82,8 @@ export class DashboardView {
     if (label) label.textContent = formatRangeLabel(this.startDay, this.endDay, Number(this.health.today.slice(0, 4)));
     const next = this.root.querySelector("#step-next") as HTMLButtonElement | null;
     if (next) next.disabled = this.endDay >= this.health.today;
+    const today = this.root.querySelector("#jump-today") as HTMLButtonElement | null;
+    if (today) today.disabled = this.endDay === this.health.today;
     const select = this.root.querySelector("#filter-category") as HTMLSelectElement | null;
     if (select) select.value = this.category;
   }
@@ -109,6 +111,12 @@ export class DashboardView {
     this.setRange(addDays(this.startDay, direction * span), addDays(this.endDay, direction * span));
   }
 
+  private jumpToToday(): void {
+    const today = this.health.today;
+    const days = (Date.parse(today) - Date.parse(this.endDay)) / 86_400_000;
+    this.setRange(addDays(this.startDay, days), today);
+  }
+
   private setRange(start: string, end: string): void {
     this.startDay = start;
     this.endDay = end;
@@ -132,6 +140,7 @@ export class DashboardView {
           <button class="icon-btn" id="step-prev" aria-label="Earlier">${CHEVRON_LEFT}</button>
           <button class="range-label" id="range-label"></button>
           <button class="icon-btn" id="step-next" aria-label="Later">${CHEVRON_RIGHT}</button>
+          <button class="icon-btn today-btn" id="jump-today">Today</button>
         </div>
 
         <select id="filter-category">
@@ -187,6 +196,7 @@ export class DashboardView {
 
     this.root.querySelector("#step-prev")?.addEventListener("click", () => this.stepRange(-1));
     this.root.querySelector("#step-next")?.addEventListener("click", () => this.stepRange(1));
+    this.root.querySelector("#jump-today")?.addEventListener("click", () => this.jumpToToday());
 
     const label = this.root.querySelector("#range-label") as HTMLElement;
     label.addEventListener("click", () =>
